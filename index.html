@@ -69,9 +69,12 @@
       color: #9aa0b4;
       word-break: break-word;
       white-space: pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      line-height: 1.5;
     }
     .status.error { color: #ff6b6b; }
     .status.success { color: #4ade80; }
+    .status.warn { color: #fbbf24; }
 
     .result {
       margin-top: 20px;
@@ -111,6 +114,25 @@
     @keyframes spin { to { transform: rotate(360deg); } }
 
     .hint { font-size: 11px; color: #6b7085; margin-top: 10px; }
+
+    /* Diagnostic box */
+    .diag {
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #d1d5db;
+      display: none;
+    }
+    .diag.show { display: block; }
+    .diag .row-line { display: flex; justify-content: space-between; padding: 3px 0; }
+    .diag .k { color: #9aa0b4; }
+    .diag .v { color: #eaeaea; }
+    .diag .ok { color: #4ade80; }
+    .diag .bad { color: #ff6b6b; }
 
     /* JSON -> HTML render styles */
     .api-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
@@ -211,6 +233,9 @@
 
       <div id="status" class="status"></div>
 
+      <!-- Diagnostic panel — shows what the browser actually got -->
+      <div id="diag" class="diag"></div>
+
       <div id="result" class="result">
         <img id="thumb" alt="thumbnail" />
         <div id="title" class="title"></div>
@@ -232,7 +257,7 @@
 
   <script>
     const $ = id => document.getElementById(id);
-    const statusEl = $("status"), resultEl = $("result");
+    const statusEl = $("status"), resultEl = $("result"), diagEl = $("diag");
 
     // ---------- helpers ----------
     function esc(s) {
@@ -245,8 +270,7 @@
       return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
     }
 
-    // Safely parse a response: never crash on empty/non-JSON bodies.
-    // Returns { ok, status, data, raw, parseError }
+    // Safely parse a response — never crashes on empty / non-JSON
     async function readJsonResponse(res) {
       const raw = await res.text();
       let data = null, parseError = null;
@@ -255,6 +279,26 @@
         catch (e) { parseError = e.message; }
       }
       return { ok: res.ok, status: res.status, data, raw, parseError };
+    }
+
+    // Show diagnostic info about a request/response
+    function showDiag(info) {
+      const rows = [
+        ["request URL", info.url || "—"],
+        ["method", info.method || "—"],
+        ["status", info.status ?? "—", info.status === 200 ? "ok" : "bad"],
+        ["content-type", info.contentType || "—"],
+        ["body size", info.size != null ? info.size + " bytes" : "—"],
+        ["parse error", info.parseError || "none"],
+      ];
+      diagEl.innerHTML = rows.map(([k, v, cls]) =>
+        `<div class="row-line"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${esc(v)}</span></div>`
+      ).join("");
+      diagEl.classList.add("show");
+    }
+    function hideDiag() {
+      diagEl.classList.remove("show");
+      diagEl.innerHTML = "";
     }
 
     // ============================================================
@@ -332,6 +376,19 @@
     }
 
     // ============================================================
+    // HEALTH CHECK — proves the backend is reachable
+    // ============================================================
+    async function checkHealth() {
+      try {
+        const res = await fetch("/health");
+        const r = await readJsonResponse(res);
+        return { reachable: true, status: r.status, body: r.data };
+      } catch (err) {
+        return { reachable: false, error: err.message };
+      }
+    }
+
+    // ============================================================
     // DOWNLOAD
     // ============================================================
     function setStatus(msg, cls) {
@@ -357,11 +414,51 @@
 
       if (!url) { setStatus("Please enter a YouTube URL.", "error"); return; }
 
+      hideDiag();
       const btn = $("go");
       btn.disabled = true;
       resultEl.classList.remove("show");
       statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
 
+      // ---- Step 1: health check first (catches wrong port / proxy issues) ----
+      const health = await checkHealth();
+      if (!health.reachable) {
+        btn.disabled = false;
+        setStatus(
+          `❌ Cannot reach the backend.\n` +
+          `The page loaded, but /health failed: ${health.error}\n` +
+          `This usually means: the server crashed, or a proxy is intercepting.`,
+          "error"
+        );
+        showDiag({
+          url: "/health",
+          method: "GET",
+          status: "ERR",
+          contentType: "—",
+          size: null,
+          parseError: health.error,
+        });
+        return;
+      }
+      if (health.status !== 200) {
+        btn.disabled = false;
+        setStatus(
+          `❌ Backend returned HTTP ${health.status} for /health.\n` +
+          `The server is up but not the expected Flask app — a proxy or different service is responding.`,
+          "error"
+        );
+        showDiag({
+          url: "/health",
+          method: "GET",
+          status: health.status,
+          contentType: "—",
+          size: null,
+          parseError: null,
+        });
+        return;
+      }
+
+      // ---- Step 2: actual download ----
       try {
         const res = await fetch("/download", {
           method: "POST",
@@ -369,38 +466,72 @@
           body: JSON.stringify({ url, format, quality }),
         });
 
+        const contentType = res.headers.get("content-type") || "—";
         const r = await readJsonResponse(res);
 
-        // 1) empty body (server crashed / gateway timeout)
+        // --- branch 1: empty body ---
         if (!r.raw) {
           setStatus(
-            `❌ HTTP ${r.status} — empty response from server.\n` +
-            `Possible causes: server crashed, request timed out, or proxy timeout.\n` +
-            `Check the server logs (journalctl -u youtube-downloader -n 50).`,
+            `❌ HTTP ${res.status} — empty response from server.\n\n` +
+            `What this means:\n` +
+            `• HTTP 404 → the URL /download doesn't exist on this server (wrong port, wrong path, or a proxy is intercepting)\n` +
+            `• HTTP 500 → the Flask app crashed mid-request\n` +
+            `• HTTP 504 → a proxy timed out (nginx, cloudflare, etc.)\n` +
+            `• HTTP 502 → a proxy couldn't reach the Flask app\n\n` +
+            `Check:\n` +
+            `1. Are you opening http://YOUR_IP:8080/ (not :80)?\n` +
+            `2. Is Flask running?  journalctl -u youtube-downloader -n 50\n` +
+            `3. Is nginx in front?  nginx -T | grep proxy_pass`,
             "error"
           );
+          showDiag({
+            url: res.url || "/download",
+            method: "POST",
+            status: res.status,
+            contentType,
+            size: 0,
+            parseError: null,
+          });
           return;
         }
 
-        // 2) non-JSON body (HTML error page, nginx 502, Flask traceback)
+        // --- branch 2: non-JSON body (HTML error page) ---
         if (!r.data) {
           const preview = r.raw.slice(0, 300).replace(/\s+/g, " ");
           setStatus(
-            `❌ HTTP ${r.status} — non-JSON response.\n` +
+            `❌ HTTP ${res.status} — non-JSON response.\n\n` +
+            `Content-Type: ${contentType}\n` +
             `Parse error: ${r.parseError}\n` +
-            `Body preview: ${preview}`,
+            `Body preview: ${preview}\n\n` +
+            `This usually means nginx or another proxy returned an HTML error page.`,
             "error"
           );
+          showDiag({
+            url: res.url || "/download",
+            method: "POST",
+            status: res.status,
+            contentType,
+            size: r.raw.length,
+            parseError: r.parseError,
+          });
           return;
         }
 
-        // 3) JSON but error status or success=false
+        // --- branch 3: JSON but error ---
         if (!r.ok || !r.data.success) {
-          setStatus(`❌ HTTP ${r.status} — ${r.data.error || "Download failed"}`, "error");
+          setStatus(`❌ HTTP ${res.status} — ${r.data.error || "Download failed"}`, "error");
+          showDiag({
+            url: res.url || "/download",
+            method: "POST",
+            status: res.status,
+            contentType,
+            size: r.raw.length,
+            parseError: null,
+          });
           return;
         }
 
-        // 4) success
+        // --- branch 4: success ---
         const data = r.data;
         setStatus("✅ Done!", "success");
         $("thumb").src = data.thumbnail || "";
@@ -411,13 +542,20 @@
         $("dl").setAttribute("download", data.file.name);
         resultEl.classList.add("show");
       } catch (err) {
-        // fetch() itself failed (network down, CORS, DNS, etc.)
         setStatus(
-          `❌ Network error: ${err.message}\n` +
-          `The request never reached the server, or the connection was cut.\n` +
-          `Check: server running? URL correct? firewall open?`,
+          `❌ Network error: ${err.message}\n\n` +
+          `The request never got a response.\n` +
+          `Check: server running? URL correct? firewall open on port 8080?`,
           "error"
         );
+        showDiag({
+          url: "/download",
+          method: "POST",
+          status: "ERR",
+          contentType: "—",
+          size: null,
+          parseError: err.message,
+        });
       } finally {
         btn.disabled = false;
       }
@@ -425,6 +563,12 @@
 
     // ---------- boot ----------
     renderApiJson();
+    // log health on load so you can see if backend is reachable
+    checkHealth().then(h => {
+      if (!h.reachable) {
+        setStatus(`⚠ Backend not reachable on load: ${h.error}\nCheck the server is running and the URL is correct.`, "warn");
+      }
+    });
   </script>
 </body>
 </html>
