@@ -134,6 +134,31 @@
     .diag .ok { color: #4ade80; }
     .diag .bad { color: #ff6b6b; }
 
+    /* Server status indicator */
+    .server-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-bottom: 16px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6b7085;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+    .dot.bad { background: #ff6b6b; box-shadow: 0 0 8px #ff6b6b; }
+    .dot.checking { background: #fbbf24; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
     /* JSON -> HTML render styles */
     .api-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
     .badge {
@@ -206,6 +231,12 @@
       <h1>🎬 YouTube Downloader</h1>
       <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
 
+      <!-- Server status indicator -->
+      <div class="server-status">
+        <span class="dot checking" id="serverDot"></span>
+        <span id="serverText">Checking backend...</span>
+      </div>
+
       <label for="url">YouTube URL</label>
       <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
 
@@ -232,8 +263,6 @@
       <button class="main" id="go">Download</button>
 
       <div id="status" class="status"></div>
-
-      <!-- Diagnostic panel — shows what the browser actually got -->
       <div id="diag" class="diag"></div>
 
       <div id="result" class="result">
@@ -258,6 +287,7 @@
   <script>
     const $ = id => document.getElementById(id);
     const statusEl = $("status"), resultEl = $("result"), diagEl = $("diag");
+    const serverDot = $("serverDot"), serverText = $("serverText");
 
     // ---------- helpers ----------
     function esc(s) {
@@ -302,6 +332,55 @@
     }
 
     // ============================================================
+    // SERVER STATUS INDICATOR
+    // ============================================================
+    function setServerStatus(state, text) {
+      serverDot.className = "dot " + state;
+      serverText.textContent = text;
+    }
+
+    // Probe /health and /api.json — if either fails, backend is not our Flask app
+    async function detectBackend() {
+      setServerStatus("checking", "Checking backend...");
+      try {
+        const healthRes = await fetch("/health");
+        const health = await readJsonResponse(healthRes);
+
+        if (health.status !== 200 || !health.data || health.data.service !== "youtube-downloader") {
+          // /health exists but isn't ours (nginx, other app, etc.)
+          setServerStatus("bad",
+            `Backend mismatch — /health returned HTTP ${health.status}` +
+            (health.data ? ` (${health.data.service || "unknown service"})` : " (non-JSON)") +
+            `. Open http://YOUR_IP:8080/ directly, or configure nginx proxy_pass.`
+          );
+          return false;
+        }
+
+        // also confirm /api.json works (proves it's the full Flask app)
+        const apiRes = await fetch("/api.json");
+        const api = await readJsonResponse(apiRes);
+        if (api.status !== 200 || !api.data || api.data.service !== "youtube-downloader") {
+          setServerStatus("bad",
+            `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving the HTML but not forwarding /api.json.`
+          );
+          return false;
+        }
+
+        setServerStatus("ok",
+          `Backend OK — ${api.data.service} v${api.data.version} ` +
+          `(${api.data.endpoints.length} endpoints, auth=${api.data.auth.type})`
+        );
+        return true;
+      } catch (err) {
+        setServerStatus("bad",
+          `Backend unreachable: ${err.message}. ` +
+          `Open http://YOUR_IP:8080/ directly (not :80).`
+        );
+        return false;
+      }
+    }
+
+    // ============================================================
     // RENDER /api.json -> HTML
     // ============================================================
     async function renderApiJson() {
@@ -314,7 +393,10 @@
         if (!r.data) {
           metaEl.innerHTML = badge("api.json unavailable", "red");
           bodyEl.className = "api-loading";
-          bodyEl.innerHTML = `❌ HTTP ${r.status} — ${r.parseError || "empty response"}`;
+          bodyEl.innerHTML =
+            `❌ HTTP ${r.status} — ${r.parseError || "empty response"}\n\n` +
+            `This means the page was served by a different server than the Flask app. ` +
+            `You are likely opening http://YOUR_IP/ (port 80 = nginx) instead of http://YOUR_IP:8080/ (port 8080 = Flask).`;
           return;
         }
 
@@ -376,19 +458,6 @@
     }
 
     // ============================================================
-    // HEALTH CHECK — proves the backend is reachable
-    // ============================================================
-    async function checkHealth() {
-      try {
-        const res = await fetch("/health");
-        const r = await readJsonResponse(res);
-        return { reachable: true, status: r.status, body: r.data };
-      } catch (err) {
-        return { reachable: false, error: err.message };
-      }
-    }
-
-    // ============================================================
     // DOWNLOAD
     // ============================================================
     function setStatus(msg, cls) {
@@ -418,47 +487,31 @@
       const btn = $("go");
       btn.disabled = true;
       resultEl.classList.remove("show");
-      statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
+      statusEl.innerHTML = '<span class="spinner"></span> Checking backend...';
 
-      // ---- Step 1: health check first (catches wrong port / proxy issues) ----
-      const health = await checkHealth();
-      if (!health.reachable) {
+      // ---- Step 1: detect backend ----
+      const backendOk = await detectBackend();
+      if (!backendOk) {
         btn.disabled = false;
         setStatus(
-          `❌ Cannot reach the backend.\n` +
-          `The page loaded, but /health failed: ${health.error}\n` +
-          `This usually means: the server crashed, or a proxy is intercepting.`,
+          `❌ Backend is not the expected Flask app.\n\n` +
+          `The page loaded — so something is serving HTML — but /health and /api.json don't match.\n\n` +
+          `Most likely:\n` +
+          `• You're opening http://YOUR_IP/ (port 80, nginx) instead of http://YOUR_IP:8080/ (Flask)\n` +
+          `• nginx is on port 80 with no proxy_pass to Flask on 8080\n` +
+          `• A different web server (Apache, Caddy) is on port 80\n\n` +
+          `Fix:\n` +
+          `1. Open the page at http://YOUR_IP:8080/ — not :80\n` +
+          `2. Or add to nginx:  location / { proxy_pass http://127.0.0.1:8080; }\n` +
+          `3. Then reload nginx:  sudo nginx -t && sudo systemctl reload nginx`,
           "error"
         );
-        showDiag({
-          url: "/health",
-          method: "GET",
-          status: "ERR",
-          contentType: "—",
-          size: null,
-          parseError: health.error,
-        });
-        return;
-      }
-      if (health.status !== 200) {
-        btn.disabled = false;
-        setStatus(
-          `❌ Backend returned HTTP ${health.status} for /health.\n` +
-          `The server is up but not the expected Flask app — a proxy or different service is responding.`,
-          "error"
-        );
-        showDiag({
-          url: "/health",
-          method: "GET",
-          status: health.status,
-          contentType: "—",
-          size: null,
-          parseError: null,
-        });
         return;
       }
 
       // ---- Step 2: actual download ----
+      statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
+
       try {
         const res = await fetch("/download", {
           method: "POST",
@@ -469,19 +522,13 @@
         const contentType = res.headers.get("content-type") || "—";
         const r = await readJsonResponse(res);
 
-        // --- branch 1: empty body ---
         if (!r.raw) {
           setStatus(
             `❌ HTTP ${res.status} — empty response from server.\n\n` +
-            `What this means:\n` +
-            `• HTTP 404 → the URL /download doesn't exist on this server (wrong port, wrong path, or a proxy is intercepting)\n` +
-            `• HTTP 500 → the Flask app crashed mid-request\n` +
-            `• HTTP 504 → a proxy timed out (nginx, cloudflare, etc.)\n` +
-            `• HTTP 502 → a proxy couldn't reach the Flask app\n\n` +
-            `Check:\n` +
-            `1. Are you opening http://YOUR_IP:8080/ (not :80)?\n` +
-            `2. Is Flask running?  journalctl -u youtube-downloader -n 50\n` +
-            `3. Is nginx in front?  nginx -T | grep proxy_pass`,
+            `• HTTP 404 → /download doesn't exist on this server (proxy is intercepting)\n` +
+            `• HTTP 500 → Flask crashed mid-request\n` +
+            `• HTTP 504 → proxy timeout\n` +
+            `• HTTP 502 → proxy can't reach Flask`,
             "error"
           );
           showDiag({
@@ -495,80 +542,16 @@
           return;
         }
 
-        // --- branch 2: non-JSON body (HTML error page) ---
         if (!r.data) {
           const preview = r.raw.slice(0, 300).replace(/\s+/g, " ");
           setStatus(
             `❌ HTTP ${res.status} — non-JSON response.\n\n` +
             `Content-Type: ${contentType}\n` +
             `Parse error: ${r.parseError}\n` +
-            `Body preview: ${preview}\n\n` +
-            `This usually means nginx or another proxy returned an HTML error page.`,
+            `Body preview: ${preview}`,
             "error"
           );
           showDiag({
             url: res.url || "/download",
             method: "POST",
-            status: res.status,
-            contentType,
-            size: r.raw.length,
-            parseError: r.parseError,
-          });
-          return;
-        }
-
-        // --- branch 3: JSON but error ---
-        if (!r.ok || !r.data.success) {
-          setStatus(`❌ HTTP ${res.status} — ${r.data.error || "Download failed"}`, "error");
-          showDiag({
-            url: res.url || "/download",
-            method: "POST",
-            status: res.status,
-            contentType,
-            size: r.raw.length,
-            parseError: null,
-          });
-          return;
-        }
-
-        // --- branch 4: success ---
-        const data = r.data;
-        setStatus("✅ Done!", "success");
-        $("thumb").src = data.thumbnail || "";
-        $("title").textContent = data.title || "Unknown title";
-        $("meta").textContent =
-          `${data.uploader || "?"} · ${formatDuration(data.duration_seconds)} · ${formatBytes(data.file.size_bytes)}`;
-        $("dl").href = data.file.download_endpoint;
-        $("dl").setAttribute("download", data.file.name);
-        resultEl.classList.add("show");
-      } catch (err) {
-        setStatus(
-          `❌ Network error: ${err.message}\n\n` +
-          `The request never got a response.\n` +
-          `Check: server running? URL correct? firewall open on port 8080?`,
-          "error"
-        );
-        showDiag({
-          url: "/download",
-          method: "POST",
-          status: "ERR",
-          contentType: "—",
-          size: null,
-          parseError: err.message,
-        });
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // ---------- boot ----------
-    renderApiJson();
-    // log health on load so you can see if backend is reachable
-    checkHealth().then(h => {
-      if (!h.reachable) {
-        setStatus(`⚠ Backend not reachable on load: ${h.error}\nCheck the server is running and the URL is correct.`, "warn");
-      }
-    });
-  </script>
-</body>
-</html>
+            s
