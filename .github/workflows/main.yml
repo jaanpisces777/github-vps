@@ -1,8 +1,184 @@
-@app.errorhandler(404)
-def not_found(e):
-    return jsonify({
-        "success": False,
-        "error": "Not found",
-        "path": request.path,
-        "hint": "Available: /, /health, /api.json, /info, /download, /file/<name>"
-    }), 404
+name: Kali Linux VPS Setup & YouTube Downloader
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  setup-kali-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Update system
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl wget git build-essential python3 python3-pip
+
+      - name: Install Kali tools
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            nmap whois dnsutils dnsmap dnsenum fierce masscan \
+            nikto sqlmap commix zaproxy \
+            hashcat john hydra medusa ncrack \
+            aircrack-ng wireshark-common kismet \
+            tcpdump dsniff ettercap-common mitmproxy \
+            sleuthkit volatility3 \
+            radare2 gdb binwalk
+
+      - name: Verify installations
+        run: |
+          echo "=== Kali Tools Report ===" > tools_report.txt
+          echo "Generated: $(date)" >> tools_report.txt
+          tools=("nmap" "sqlmap" "hashcat" "aircrack-ng" "nikto" "hydra" "john" "tcpdump" "radare2" "gdb" "binwalk" "whois" "dig")
+          for t in "${tools[@]}"; do
+            if command -v "$t" &>/dev/null; then
+              echo "✅ $t: $($t --version 2>&1 | head -n1)" >> tools_report.txt
+            else
+              echo "❌ $t: NOT FOUND" >> tools_report.txt
+            fi
+          done
+          cat tools_report.txt
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: kali-tools-report
+          path: tools_report.txt
+
+  youtube-downloader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 python3-venv ffmpeg jq
+
+      - name: Create app files
+        run: |
+          mkdir -p app/templates
+
+          cat > app/requirements.txt << 'REQ'
+          flask==3.0.3
+          yt-dlp==2024.8.6
+          gunicorn==22.0.0
+          REQ
+
+          cat > app/youtube_downloader.py << 'PYEOF'
+          #!/usr/bin/env python3
+          import os, hashlib
+          from pathlib import Path
+          from flask import Flask, request, jsonify, send_file, render_template
+          import yt_dlp
+
+          app = Flask(__name__)
+          DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/tmp/yt_downloads"))
+          MAX_FILES = int(os.getenv("MAX_FILES", "50"))
+          DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+          # Allow both /path and /path/ to work
+          app.url_map.strict_slashes = False
+
+          def cleanup_old_files():
+              files = sorted(DOWNLOAD_DIR.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)
+              for old in files[MAX_FILES:]:
+                  try: old.unlink()
+                  except OSError: pass
+
+          def is_valid_url(url):
+              return url.startswith(("http://", "https://")) and any(
+                  h in url for h in ("youtube.com", "youtu.be", "music.youtube.com"))
+
+          # ---- Every error returns JSON, never an empty body ----
+          @app.errorhandler(404)
+          def not_found(e):
+              return jsonify({
+                  "success": False,
+                  "error": "Not found",
+                  "path": request.path,
+                  "hint": "Available: /, /health, /api.json, /info, /download, /file/<name>"
+              }), 404
+
+          @app.errorhandler(405)
+          def method_not_allowed(e):
+              return jsonify({
+                  "success": False,
+                  "error": "Method not allowed",
+                  "path": request.path,
+                  "method": request.method,
+                  "hint": "Use the correct HTTP method (see /api.json)"
+              }), 405
+
+          @app.errorhandler(500)
+          def server_error(e):
+              return jsonify({
+                  "success": False,
+                  "error": "Server error",
+                  "detail": str(e)
+              }), 500
+
+          @app.route("/")
+          def index():
+              return render_template("index.html")
+
+          @app.route("/health")
+          def health():
+              return jsonify({"status": "ok", "service": "youtube-downloader"})
+
+          @app.route("/api.json")
+          def api_json():
+              return jsonify({
+                  "service": "youtube-downloader",
+                  "version": "1.0.3",
+                  "status": "ok",
+                  "auth": {
+                      "type": "none",
+                      "required_for": [],
+                      "public": ["/", "/health", "/api.json", "/info", "/download", "/file/<name>"]
+                  },
+                  "endpoints": [
+                      {"method": "GET",  "path": "/",            "auth": False, "desc": "HTML frontend"},
+                      {"method": "GET",  "path": "/health",      "auth": False, "desc": "Health check"},
+                      {"method": "GET",  "path": "/api.json",    "auth": False, "desc": "API info (this endpoint)"},
+                      {"method": "POST", "path": "/info",        "auth": False, "desc": "Video metadata, no download",
+                       "body": {"url": "https://www.youtube.com/watch?v=..."}},
+                      {"method": "POST", "path": "/download",    "auth": False, "desc": "Download video/audio",
+                       "body": {"url": "https://www.youtube.com/watch?v=...",
+                                "format": "mp4 | mp3",
+                                "quality": "1080 | 720 | 480 | 360 | best"}},
+                      {"method": "GET",  "path": "/file/<name>", "auth": False, "desc": "Download produced file"}
+                  ],
+                  "formats": ["mp4", "mp3"],
+                  "qualities": ["1080", "720", "480", "360", "best"],
+                  "limits": {
+                      "max_files_kept": MAX_FILES,
+                      "download_dir": str(DOWNLOAD_DIR)
+                  },
+                  "example": {
+                      "info": {
+                          "method": "POST",
+                          "url": "/info",
+                          "headers": {"Content-Type": "application/json"},
+                          "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+                      },
+                      "download": {
+                          "method": "POST",
+                          "url": "/download",
+                          "headers": {"Content-Type": "application/json"},
+                          "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                   "format": "mp4", "quality": "720"}
+                      }
+                  }
+              })
+
+          @app.route("/download", methods=["POST"])
+          def download():
+              data = request.get_json(silent=True) or {}
+              url = data.get("url", "").strip()
+              fmt = (data.get("
