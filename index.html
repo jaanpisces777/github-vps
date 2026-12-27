@@ -16,6 +16,7 @@
       padding: 20px;
       color: #eaeaea;
     }
+    .container { width: 100%; max-width: 900px; }
     .card {
       background: rgba(255, 255, 255, 0.06);
       backdrop-filter: blur(12px);
@@ -23,10 +24,11 @@
       border-radius: 16px;
       padding: 32px;
       width: 100%;
-      max-width: 560px;
       box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
     }
+    .card + .card { margin-top: 20px; }
     h1 { font-size: 24px; margin-bottom: 4px; }
+    h2 { font-size: 16px; margin-bottom: 12px; color: #c7d2fe; }
     .sub { font-size: 13px; color: #9aa0b4; margin-bottom: 24px; }
     label { display: block; font-size: 13px; margin: 14px 0 6px; color: #b8bcd0; }
     input, select {
@@ -43,28 +45,7 @@
     input:focus, select:focus { border-color: #6c8cff; }
     .row { display: flex; gap: 12px; }
     .row > div { flex: 1; }
-    .key-row { display: flex; gap: 8px; align-items: stretch; }
-    .key-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .key-btn {
-      padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.08);
-      color: #eaeaea;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 0.15s;
-    }
-    .key-btn:hover { background: rgba(255, 255, 255, 0.16); }
-    .key-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .key-btn.test { background: rgba(108, 140, 255, 0.25); border-color: rgba(108, 140, 255, 0.5); }
-    .key-btn.test:hover { background: rgba(108, 140, 255, 0.4); }
-    .key-status { margin-top: 8px; font-size: 12px; min-height: 18px; color: #9aa0b4; }
-    .key-status.valid { color: #4ade80; }
-    .key-status.invalid { color: #ff6b6b; }
-    .key-status.checking { color: #fbbf24; }
+
     button.main {
       width: 100%;
       margin-top: 22px;
@@ -80,6 +61,7 @@
     }
     button.main:hover { transform: translateY(-1px); }
     button.main:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
     .status {
       margin-top: 18px;
       font-size: 13px;
@@ -89,6 +71,7 @@
     }
     .status.error { color: #ff6b6b; }
     .status.success { color: #4ade80; }
+
     .result {
       margin-top: 20px;
       padding: 18px;
@@ -112,6 +95,7 @@
       font-weight: 600;
     }
     .dl-btn:hover { background: #16a34a; }
+
     .spinner {
       display: inline-block;
       width: 14px;
@@ -124,124 +108,213 @@
       margin-right: 6px;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .keyhint { font-size: 11px; color: #6b7085; margin-top: 10px; }
+
+    .hint { font-size: 11px; color: #6b7085; margin-top: 10px; }
+
+    /* JSON -> HTML render styles */
+    .api-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(108, 140, 255, 0.2);
+      color: #c7d2fe;
+      border: 1px solid rgba(108, 140, 255, 0.35);
+    }
+    .badge.green { background: rgba(34, 197, 94, 0.2); color: #86efac; border-color: rgba(34, 197, 94, 0.4); }
+    .badge.red { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
+    .badge.yellow { background: rgba(251, 191, 36, 0.2); color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
+
+    table.endpoints { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.endpoints th, table.endpoints td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    table.endpoints th { color: #9aa0b4; font-weight: 600; }
+    table.endpoints td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .method {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .method.GET { background: rgba(34, 197, 94, 0.25); color: #86efac; }
+    .method.POST { background: rgba(108, 140, 255, 0.25); color: #c7d2fe; }
+
+    .kv {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 6px 12px;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+    .kv .k { color: #9aa0b4; }
+    .kv .v { color: #eaeaea; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    pre.code {
+      margin-top: 8px;
+      padding: 12px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      color: #d1d5db;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .api-section { margin-top: 16px; }
+    .api-section h3 { font-size: 13px; color: #9aa0b4; margin-bottom: 6px; }
+    .empty { font-size: 12px; color: #6b7085; font-style: italic; }
+    .api-loading { font-size: 12px; color: #9aa0b4; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>🎬 YouTube Downloader</h1>
-    <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
+  <div class="container">
 
-    <label for="apikey">API Key</label>
-    <div class="key-row">
-      <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
-      <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">👁 Show</button>
-      <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
-    </div>
-    <div id="keyStatus" class="key-status"></div>
+    <!-- ============ MAIN CARD: DOWNLOADER ============ -->
+    <div class="card">
+      <h1>🎬 YouTube Downloader</h1>
+      <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
 
-    <label for="url">YouTube URL</label>
-    <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+      <label for="url">YouTube URL</label>
+      <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
 
-    <div class="row">
-      <div>
-        <label for="format">Format</label>
-        <select id="format">
-          <option value="mp4">MP4 (video)</option>
-          <option value="mp3">MP3 (audio only)</option>
-        </select>
+      <div class="row">
+        <div>
+          <label for="format">Format</label>
+          <select id="format">
+            <option value="mp4">MP4 (video)</option>
+            <option value="mp3">MP3 (audio only)</option>
+          </select>
+        </div>
+        <div>
+          <label for="quality">Quality</label>
+          <select id="quality">
+            <option value="1080">1080p</option>
+            <option value="720" selected>720p</option>
+            <option value="480">480p</option>
+            <option value="360">360p</option>
+            <option value="best">Best</option>
+          </select>
+        </div>
       </div>
-      <div>
-        <label for="quality">Quality</label>
-        <select id="quality">
-          <option value="1080">1080p</option>
-          <option value="720" selected>720p</option>
-          <option value="480">480p</option>
-          <option value="360">360p</option>
-          <option value="best">Best</option>
-        </select>
+
+      <button class="main" id="go">Download</button>
+
+      <div id="status" class="status"></div>
+
+      <div id="result" class="result">
+        <img id="thumb" alt="thumbnail" />
+        <div id="title" class="title"></div>
+        <div id="meta" class="meta"></div>
+        <a id="dl" class="dl-btn" href="#" target="_blank" rel="noopener">⬇ Download file</a>
       </div>
+
+      <p class="hint">No API key required — all endpoints are open.</p>
     </div>
 
-    <button class="main" id="go">Download</button>
-
-    <div id="status" class="status"></div>
-
-    <div id="result" class="result">
-      <img id="thumb" alt="thumbnail" />
-      <div id="title" class="title"></div>
-      <div id="meta" class="meta"></div>
-      <a id="dl" class="dl-btn" href="#" target="_blank" rel="noopener">⬇ Download file</a>
+    <!-- ============ API JSON CARD ============ -->
+    <div class="card">
+      <h2>📦 API Info <span style="font-size:11px;color:#6b7085">from /api.json</span></h2>
+      <div id="apiMeta" class="api-meta"></div>
+      <div id="apiBody" class="api-loading">⏳ Loading /api.json ...</div>
     </div>
 
-    <p class="keyhint">Your API key stays in your browser — sent only to this server.</p>
   </div>
 
   <script>
     const $ = id => document.getElementById(id);
     const statusEl = $("status"), resultEl = $("result");
-    const keyInput = $("apikey"), keyStatus = $("keyStatus");
-    const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
-    const savedKey = localStorage.getItem("yt_api_key");
-    if (savedKey) keyInput.value = savedKey;
-
-    toggleKey.addEventListener("click", () => {
-      const hidden = keyInput.type === "password";
-      keyInput.type = hidden ? "text" : "password";
-      toggleKey.textContent = hidden ? "🙈 Hide" : "👁 Show";
-    });
-
-    function setKeyStatus(msg, cls) {
-      keyStatus.textContent = msg;
-      keyStatus.className = "key-status" + (cls ? " " + cls : "");
+    // ---------- helpers ----------
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;",
+        '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+    function badge(text, cls) {
+      return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
     }
 
-    async function testApiKey() {
-      const key = keyInput.value.trim();
-      if (!key) { setKeyStatus("⚠ Enter an API key first.", "invalid"); return false; }
-      testKeyBtn.disabled = true;
-      setKeyStatus("⏳ Checking API key...", "checking");
+    // ============================================================
+    // RENDER /api.json -> HTML
+    // ============================================================
+    async function renderApiJson() {
+      const metaEl = $("apiMeta");
+      const bodyEl = $("apiBody");
       try {
-        const health = await fetch("/health");
-        if (!health.ok) {
-          setKeyStatus("❌ Server unreachable (/health failed).", "invalid");
-          return false;
-        }
-        const res = await fetch("/info", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-API-Key": key },
-          body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }),
-        });
-        if (res.status === 401) {
-          setKeyStatus("❌ Invalid API key (401). Check it and try again.", "invalid");
-          return false;
-        }
-        if (res.status === 422) {
-          setKeyStatus("✅ API key accepted (YouTube probe blocked).", "valid");
-          localStorage.setItem("yt_api_key", key);
-          return true;
-        }
-        if (!res.ok) {
-          setKeyStatus("❌ Server error " + res.status + ".", "invalid");
-          return false;
-        }
+        const res = await fetch("/api.json");
+        if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
-        if (data.success) {
-          setKeyStatus("✅ API key valid — " + (data.title || "metadata OK"), "valid");
-          localStorage.setItem("yt_api_key", key);
-          return true;
-        }
-        setKeyStatus("❌ " + (data.error || "Key rejected"), "invalid");
-        return false;
+
+        metaEl.innerHTML = [
+          badge("service: " + (data.service || "?")),
+          badge("version: " + (data.version || "?"), "green"),
+          badge("status: " + (data.status || "?"), data.status === "ok" ? "green" : "red"),
+          badge("auth: " + (data.auth?.type || "?")),
+          badge("endpoints: " + (data.endpoints?.length || 0)),
+        ].join("");
+
+        const rows = (data.endpoints || []).map(ep => `
+          <tr>
+            <td><span class="method ${esc(ep.method)}">${esc(ep.method)}</span></td>
+            <td class="mono">${esc(ep.path)}</td>
+            <td>${ep.auth ? "🔒 required" : "🌐 open"}</td>
+            <td>${esc(ep.desc || "")}</td>
+          </tr>
+        `).join("");
+
+        const formats = (data.formats || []).map(f => badge(f)).join(" ") || "<span class='empty'>none</span>";
+        const qualities = (data.qualities || []).map(q => badge(q)).join(" ") || "<span class='empty'>none</span>";
+
+        const limits = data.limits || {};
+        const limitsRows = Object.entries(limits).map(([k, v]) =>
+          `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+
+        const examples = data.example || {};
+        const exampleRows = Object.entries(examples).map(([name, ex]) => `
+          <div class="api-section">
+            <h3>example.${esc(name)}</h3>
+            <pre class="code">${esc(JSON.stringify(ex, null, 2))}</pre>
+          </div>
+        `).join("");
+
+        bodyEl.className = "";
+        bodyEl.innerHTML = `
+          <div class="api-section">
+            <h3>Endpoints</h3>
+            <table class="endpoints">
+              <thead>
+                <tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr>
+              </thead>
+              <tbody>${rows || "<tr><td colspan='4' class='empty'>no endpoints</td></tr>"}</tbody>
+            </table>
+          </div>
+
+          <div class="api-section"><h3>Formats</h3><div>${formats}</div></div>
+          <div class="api-section"><h3>Qualities</h3><div>${qualities}</div></div>
+          <div class="api-section"><h3>Limits</h3><div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div></div>
+          ${exampleRows}
+          <div class="api-section"><h3>Raw JSON</h3><pre class="code">${esc(JSON.stringify(data, null, 2))}</pre></div>
+        `;
       } catch (err) {
-        setKeyStatus("❌ Network error: " + err.message, "invalid");
-        return false;
-      } finally { testKeyBtn.disabled = false; }
+        metaEl.innerHTML = badge("api.json unavailable", "red");
+        bodyEl.className = "api-loading";
+        bodyEl.innerHTML = "❌ Failed to load /api.json: " + esc(err.message);
+      }
     }
 
-    testKeyBtn.addEventListener("click", testApiKey);
-
+    // ============================================================
+    // DOWNLOAD
+    // ============================================================
     function setStatus(msg, cls) {
       statusEl.textContent = msg;
       statusEl.className = "status" + (cls ? " " + cls : "");
@@ -259,20 +332,11 @@
     }
 
     $("go").addEventListener("click", async () => {
-      const apikey = keyInput.value.trim();
       const url = $("url").value.trim();
       const format = $("format").value;
       const quality = $("quality").value;
 
-      if (!apikey) { setStatus("Please enter your API key.", "error"); return; }
-      if (!url)    { setStatus("Please enter a YouTube URL.", "error"); return; }
-
-      localStorage.setItem("yt_api_key", apikey);
-
-      if (!keyStatus.classList.contains("valid")) {
-        const ok = await testApiKey();
-        if (!ok) { setStatus("Download aborted — fix the API key first.", "error"); return; }
-      }
+      if (!url) { setStatus("Please enter a YouTube URL.", "error"); return; }
 
       const btn = $("go");
       btn.disabled = true;
@@ -282,7 +346,7 @@
       try {
         const res = await fetch("/download", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-API-Key": apikey },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url, format, quality }),
         });
         const data = await res.json();
@@ -295,13 +359,16 @@
         $("title").textContent = data.title || "Unknown title";
         $("meta").textContent =
           `${data.uploader || "?"} · ${formatDuration(data.duration_seconds)} · ${formatBytes(data.file.size_bytes)}`;
-        $("dl").href = `${data.file.download_endpoint}?apikey=${encodeURIComponent(apikey)}`;
+        $("dl").href = data.file.download_endpoint;
         $("dl").setAttribute("download", data.file.name);
         resultEl.classList.add("show");
       } catch (err) {
         setStatus("❌ Network error: " + err.message, "error");
       } finally { btn.disabled = false; }
     });
+
+    // ---------- boot ----------
+    renderApiJson();
   </script>
 </body>
 </html>
