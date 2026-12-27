@@ -1,8 +1,1 @@
-"network": {
-  "port": 8080,
-  "scheme": "http",
-  "host": "192.168.1.5:8080",
-  "local_ip": "192.168.1.5",
-  "direct_url": "http://192.168.1.5:8080",
-  "note": "Use direct_url to reach this Flask app. If you see 404 on /health, a proxy is intercepting — open direct_url instead."
-}
+{"status":"ok","service":"youtube-downloader","backend":"youtube-downloader-flask","timestamp":"..."}
