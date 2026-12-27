@@ -67,6 +67,7 @@ jobs:
           cat > app/requirements.txt << 'REQ'
           flask==3.0.3
           yt-dlp==2024.8.6
+          gunicorn==22.0.0
           REQ
 
           cat > app/youtube_downloader.py << 'PYEOF'
@@ -103,7 +104,7 @@ jobs:
           def api_json():
               return jsonify({
                   "service": "youtube-downloader",
-                  "version": "1.0.0",
+                  "version": "1.0.1",
                   "status": "ok",
                   "auth": {
                       "type": "none",
@@ -228,7 +229,7 @@ jobs:
                   return jsonify({"success": False, "error": str(e)}), 422
 
           if __name__ == "__main__":
-              app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
+              app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")), threaded=True)
           PYEOF
 
           cat > app/templates/index.html << 'HTMLEOF'
@@ -267,7 +268,7 @@ jobs:
               button.main:hover { transform: translateY(-1px); }
               button.main:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
               .status { margin-top: 18px; font-size: 13px; min-height: 20px;
-                color: #9aa0b4; word-break: break-word; }
+                color: #9aa0b4; word-break: break-word; white-space: pre-wrap; }
               .status.error { color: #ff6b6b; }
               .status.success { color: #4ade80; }
               .result { margin-top: 20px; padding: 18px; border-radius: 12px;
@@ -368,12 +369,27 @@ jobs:
               function badge(text, cls) {
                 return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
               }
+              async function readJsonResponse(res) {
+                const raw = await res.text();
+                let data = null, parseError = null;
+                if (raw) {
+                  try { data = JSON.parse(raw); }
+                  catch (e) { parseError = e.message; }
+                }
+                return { ok: res.ok, status: res.status, data, raw, parseError };
+              }
               async function renderApiJson() {
                 const metaEl = $("apiMeta"), bodyEl = $("apiBody");
                 try {
                   const res = await fetch("/api.json");
-                  if (!res.ok) throw new Error("HTTP " + res.status);
-                  const data = await res.json();
+                  const r = await readJsonResponse(res);
+                  if (!r.data) {
+                    metaEl.innerHTML = badge("api.json unavailable", "red");
+                    bodyEl.className = "api-loading";
+                    bodyEl.innerHTML = `❌ HTTP ${r.status} — ${r.parseError || "empty response"}`;
+                    return;
+                  }
+                  const data = r.data;
                   metaEl.innerHTML = [
                     badge("service: " + (data.service || "?")),
                     badge("version: " + (data.version || "?"), "green"),
@@ -421,7 +437,7 @@ jobs:
                 } catch (err) {
                   metaEl.innerHTML = badge("api.json unavailable", "red");
                   bodyEl.className = "api-loading";
-                  bodyEl.innerHTML = "❌ Failed to load /api.json: " + esc(err.message);
+                  bodyEl.innerHTML = "❌ Network error: " + esc(err.message);
                 }
               }
               function setStatus(msg, cls) {
@@ -454,11 +470,31 @@ jobs:
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ url, format, quality }),
                   });
-                  const data = await res.json();
-                  if (!res.ok || !data.success) {
-                    setStatus("❌ " + (data.error || "Download failed"), "error");
+                  const r = await readJsonResponse(res);
+                  if (!r.raw) {
+                    setStatus(
+                      `❌ HTTP ${r.status} — empty response from server.\n` +
+                      `Possible causes: server crashed, request timed out, or proxy timeout.\n` +
+                      `Check the server logs (journalctl -u youtube-downloader -n 50).`,
+                      "error"
+                    );
                     return;
                   }
+                  if (!r.data) {
+                    const preview = r.raw.slice(0, 300).replace(/\s+/g, " ");
+                    setStatus(
+                      `❌ HTTP ${r.status} — non-JSON response.\n` +
+                      `Parse error: ${r.parseError}\n` +
+                      `Body preview: ${preview}`,
+                      "error"
+                    );
+                    return;
+                  }
+                  if (!r.ok || !r.data.success) {
+                    setStatus(`❌ HTTP ${r.status} — ${r.data.error || "Download failed"}`, "error");
+                    return;
+                  }
+                  const data = r.data;
                   setStatus("✅ Done!", "success");
                   $("thumb").src = data.thumbnail || "";
                   $("title").textContent = data.title || "Unknown title";
@@ -468,7 +504,12 @@ jobs:
                   $("dl").setAttribute("download", data.file.name);
                   resultEl.classList.add("show");
                 } catch (err) {
-                  setStatus("❌ Network error: " + err.message, "error");
+                  setStatus(
+                    `❌ Network error: ${err.message}\n` +
+                    `The request never reached the server, or the connection was cut.\n` +
+                    `Check: server running? URL correct? firewall open?`,
+                    "error"
+                  );
                 } finally { btn.disabled = false; }
               });
               renderApiJson();
@@ -498,7 +539,9 @@ jobs:
           grep -q "YouTube Downloader" index.html && echo "✅ title present"
           grep -q 'id="apiBody"' index.html && echo "✅ apiBody container"
           grep -q 'renderApiJson' index.html && echo "✅ renderApiJson function"
-          grep -q 'fetch("/api.json")' index.html && echo "✅ fetches /api.json"
+          grep -q 'readJsonResponse' index.html && echo "✅ robust JSON reader present"
+          grep -q 'empty response from server' index.html && echo "✅ empty-body handler present"
+          grep -q 'non-JSON response' index.html && echo "✅ non-JSON handler present"
           grep -q 'id="apikey"' index.html && (echo "❌ apikey field still present"; exit 1) || echo "✅ no apikey field"
           echo "=== Info (open) ==="
           curl -sf -X POST http://localhost:8080/info \
@@ -508,6 +551,12 @@ jobs:
           curl -sf -X POST http://localhost:8080/download \
             -H "Content-Type: application/json" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","quality":"360"}' | tee download.json
+          echo "=== Empty body check ==="
+          curl -s -o /tmp/dl_body.txt -w "status=%{http_code} size=%{size_download}\n" \
+            -X POST http://localhost:8080/download \
+            -H "Content-Type: application/json" \
+            -d '{"url":"not-a-youtube-url"}'
+          cat /tmp/dl_body.txt; echo
           kill $PID || true
 
       - uses: actions/upload-artifact@v3
@@ -573,7 +622,8 @@ jobs:
           echo "2. mkdir -p /opt/youtube-downloader && cd /opt/youtube-downloader"
           echo "3. Extract youtube-downloader-app artifact here"
           echo "4. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
-          echo "5. Run: ./venv/bin/python youtube_downloader.py"
+          echo "5. Run: ./venv/bin/gunicorn -w 2 -b 0.0.0.0:8080 --timeout 600 youtube_downloader:app"
+          echo "   (or ./venv/bin/python youtube_downloader.py for dev)"
           echo "6. Open firewall: ufw allow 8080/tcp"
           echo "7. Open browser: http://YOUR_VPS_IP:8080/"
           echo ""
