@@ -53,7 +53,7 @@ jobs:
           path: tools_report.txt
 
   # ============================================================
-  # JOB 2: YouTube downloader — backend + HTML frontend + test
+  # JOB 2: YouTube downloader — backend + HTML + tests
   # ============================================================
   youtube-downloader:
     runs-on: ubuntu-latest
@@ -108,12 +108,10 @@ jobs:
               return url.startswith(("http://", "https://")) and any(
                   h in url for h in ("youtube.com", "youtu.be", "music.youtube.com"))
 
-          # ---------- HTML FRONTEND ----------
           @app.route("/")
           def index():
               return render_template("index.html")
 
-          # ---------- API ----------
           @app.route("/health")
           def health():
               return jsonify({"status": "ok", "service": "youtube-downloader"})
@@ -216,66 +214,64 @@ jobs:
             <title>YouTube Downloader</title>
             <style>
               * { box-sizing: border-box; margin: 0; padding: 0; }
-              body {
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+              body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
                 min-height: 100vh; display: flex; align-items: center;
-                justify-content: center; padding: 20px; color: #eaeaea;
-              }
-              .card {
-                background: rgba(255,255,255,0.06); backdrop-filter: blur(12px);
+                justify-content: center; padding: 20px; color: #eaeaea; }
+              .card { background: rgba(255,255,255,0.06); backdrop-filter: blur(12px);
                 border: 1px solid rgba(255,255,255,0.12); border-radius: 16px;
                 padding: 32px; width: 100%; max-width: 560px;
-                box-shadow: 0 20px 60px rgba(0,0,0,0.5);
-              }
+                box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
               h1 { font-size: 24px; margin-bottom: 4px; }
               .sub { font-size: 13px; color: #9aa0b4; margin-bottom: 24px; }
               label { display: block; font-size: 13px; margin: 14px 0 6px; color: #b8bcd0; }
-              input, select {
-                width: 100%; padding: 12px 14px; border-radius: 10px;
+              input, select { width: 100%; padding: 12px 14px; border-radius: 10px;
                 border: 1px solid rgba(255,255,255,0.18);
                 background: rgba(0,0,0,0.35); color: #fff; font-size: 14px;
-                outline: none; transition: border 0.2s;
-              }
+                outline: none; transition: border 0.2s; }
               input:focus, select:focus { border-color: #6c8cff; }
-              .row { display: flex; gap: 12px; }
-              .row > div { flex: 1; }
-              button {
-                width: 100%; margin-top: 22px; padding: 14px;
-                border: none; border-radius: 10px; font-size: 15px;
-                font-weight: 600; cursor: pointer; color: #fff;
+              .row { display: flex; gap: 12px; } .row > div { flex: 1; }
+              .key-row { display: flex; gap: 8px; align-items: stretch; }
+              .key-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+              .key-btn { padding: 0 14px; border-radius: 10px;
+                border: 1px solid rgba(255,255,255,0.18);
+                background: rgba(255,255,255,0.08); color: #eaeaea;
+                font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+                transition: background 0.15s; }
+              .key-btn:hover { background: rgba(255,255,255,0.16); }
+              .key-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+              .key-btn.test { background: rgba(108,140,255,0.25); border-color: rgba(108,140,255,0.5); }
+              .key-btn.test:hover { background: rgba(108,140,255,0.4); }
+              .key-status { margin-top: 8px; font-size: 12px; min-height: 18px; color: #9aa0b4; }
+              .key-status.valid { color: #4ade80; }
+              .key-status.invalid { color: #ff6b6b; }
+              .key-status.checking { color: #fbbf24; }
+              button.main { width: 100%; margin-top: 22px; padding: 14px;
+                border: none; border-radius: 10px; font-size: 15px; font-weight: 600;
+                cursor: pointer; color: #fff;
                 background: linear-gradient(90deg, #ff0057, #ff7a00);
-                transition: transform 0.15s, opacity 0.15s;
-              }
-              button:hover { transform: translateY(-1px); }
-              button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-              .status {
-                margin-top: 18px; font-size: 13px; min-height: 20px;
-                color: #9aa0b4; word-break: break-word;
-              }
+                transition: transform 0.15s, opacity 0.15s; }
+              button.main:hover { transform: translateY(-1px); }
+              button.main:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+              .status { margin-top: 18px; font-size: 13px; min-height: 20px;
+                color: #9aa0b4; word-break: break-word; }
               .status.error { color: #ff6b6b; }
               .status.success { color: #4ade80; }
-              .result {
-                margin-top: 20px; padding: 18px; border-radius: 12px;
+              .result { margin-top: 20px; padding: 18px; border-radius: 12px;
                 background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.1);
-                display: none;
-              }
+                display: none; }
               .result.show { display: block; }
               .result img { width: 100%; border-radius: 8px; margin-bottom: 12px; }
               .result .title { font-weight: 600; font-size: 15px; margin-bottom: 6px; }
               .result .meta { font-size: 12px; color: #9aa0b4; margin-bottom: 14px; }
-              .dl-btn {
-                display: inline-block; padding: 10px 16px; border-radius: 8px;
+              .dl-btn { display: inline-block; padding: 10px 16px; border-radius: 8px;
                 background: #22c55e; color: #fff; text-decoration: none;
-                font-size: 13px; font-weight: 600;
-              }
-              .spinner {
-                display: inline-block; width: 14px; height: 14px;
-                border: 2px solid rgba(255,255,255,0.3);
-                border-top-color: #fff; border-radius: 50%;
-                animation: spin 0.8s linear infinite; vertical-align: middle;
-                margin-right: 6px;
-              }
+                font-size: 13px; font-weight: 600; }
+              .dl-btn:hover { background: #16a34a; }
+              .spinner { display: inline-block; width: 14px; height: 14px;
+                border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
+                border-radius: 50%; animation: spin 0.8s linear infinite;
+                vertical-align: middle; margin-right: 6px; }
               @keyframes spin { to { transform: rotate(360deg); } }
               .keyhint { font-size: 11px; color: #6b7085; margin-top: 10px; }
             </style>
@@ -286,32 +282,33 @@ jobs:
               <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
 
               <label for="apikey">API Key</label>
-              <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
+              <div class="key-row">
+                <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
+                <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">👁 Show</button>
+                <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
+              </div>
+              <div id="keyStatus" class="key-status"></div>
 
               <label for="url">YouTube URL</label>
               <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
 
               <div class="row">
-                <div>
-                  <label for="format">Format</label>
+                <div><label for="format">Format</label>
                   <select id="format">
                     <option value="mp4">MP4 (video)</option>
                     <option value="mp3">MP3 (audio only)</option>
-                  </select>
-                </div>
-                <div>
-                  <label for="quality">Quality</label>
+                  </select></div>
+                <div><label for="quality">Quality</label>
                   <select id="quality">
                     <option value="1080">1080p</option>
                     <option value="720" selected>720p</option>
                     <option value="480">480p</option>
                     <option value="360">360p</option>
                     <option value="best">Best</option>
-                  </select>
-                </div>
+                  </select></div>
               </div>
 
-              <button id="go">Download</button>
+              <button class="main" id="go">Download</button>
 
               <div id="status" class="status"></div>
 
@@ -327,35 +324,87 @@ jobs:
 
             <script>
               const $ = id => document.getElementById(id);
-              const statusEl = $("status");
-              const resultEl = $("result");
+              const statusEl = $("status"), resultEl = $("result");
+              const keyInput = $("apikey"), keyStatus = $("keyStatus");
+              const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
-              // Remember API key in localStorage
               const savedKey = localStorage.getItem("yt_api_key");
-              if (savedKey) $("apikey").value = savedKey;
+              if (savedKey) keyInput.value = savedKey;
+
+              toggleKey.addEventListener("click", () => {
+                const hidden = keyInput.type === "password";
+                keyInput.type = hidden ? "text" : "password";
+                toggleKey.textContent = hidden ? "🙈 Hide" : "👁 Show";
+              });
+
+              function setKeyStatus(msg, cls) {
+                keyStatus.textContent = msg;
+                keyStatus.className = "key-status" + (cls ? " " + cls : "");
+              }
+
+              async function testApiKey() {
+                const key = keyInput.value.trim();
+                if (!key) { setKeyStatus("⚠ Enter an API key first.", "invalid"); return false; }
+                testKeyBtn.disabled = true;
+                setKeyStatus("⏳ Checking API key...", "checking");
+                try {
+                  const health = await fetch("/health");
+                  if (!health.ok) {
+                    setKeyStatus("❌ Server unreachable (/health failed).", "invalid");
+                    return false;
+                  }
+                  const res = await fetch("/info", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-API-Key": key },
+                    body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }),
+                  });
+                  if (res.status === 401) {
+                    setKeyStatus("❌ Invalid API key (401). Check it and try again.", "invalid");
+                    return false;
+                  }
+                  if (res.status === 422) {
+                    setKeyStatus("✅ API key accepted (YouTube probe blocked).", "valid");
+                    localStorage.setItem("yt_api_key", key);
+                    return true;
+                  }
+                  if (!res.ok) {
+                    setKeyStatus("❌ Server error " + res.status + ".", "invalid");
+                    return false;
+                  }
+                  const data = await res.json();
+                  if (data.success) {
+                    setKeyStatus("✅ API key valid — " + (data.title || "metadata OK"), "valid");
+                    localStorage.setItem("yt_api_key", key);
+                    return true;
+                  }
+                  setKeyStatus("❌ " + (data.error || "Key rejected"), "invalid");
+                  return false;
+                } catch (err) {
+                  setKeyStatus("❌ Network error: " + err.message, "invalid");
+                  return false;
+                } finally { testKeyBtn.disabled = false; }
+              }
+
+              testKeyBtn.addEventListener("click", testApiKey);
 
               function setStatus(msg, cls) {
                 statusEl.textContent = msg;
                 statusEl.className = "status" + (cls ? " " + cls : "");
               }
-
               function formatBytes(bytes) {
                 if (!bytes) return "?";
-                const units = ["B", "KB", "MB", "GB"];
-                let i = 0;
+                const units = ["B", "KB", "MB", "GB"]; let i = 0;
                 while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
                 return bytes.toFixed(1) + " " + units[i];
               }
-
               function formatDuration(sec) {
                 if (!sec) return "";
-                const m = Math.floor(sec / 60);
-                const s = sec % 60;
+                const m = Math.floor(sec / 60), s = sec % 60;
                 return `${m}:${s.toString().padStart(2, "0")}`;
               }
 
               $("go").addEventListener("click", async () => {
-                const apikey = $("apikey").value.trim();
+                const apikey = keyInput.value.trim();
                 const url = $("url").value.trim();
                 const format = $("format").value;
                 const quality = $("quality").value;
@@ -365,29 +414,27 @@ jobs:
 
                 localStorage.setItem("yt_api_key", apikey);
 
+                if (!keyStatus.classList.contains("valid")) {
+                  const ok = await testApiKey();
+                  if (!ok) { setStatus("Download aborted — fix the API key first.", "error"); return; }
+                }
+
                 const btn = $("go");
                 btn.disabled = true;
                 resultEl.classList.remove("show");
-                setStatus("⏳ Downloading... this may take a minute.", "");
                 statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
 
                 try {
                   const res = await fetch("/download", {
                     method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                      "X-API-Key": apikey,
-                    },
+                    headers: { "Content-Type": "application/json", "X-API-Key": apikey },
                     body: JSON.stringify({ url, format, quality }),
                   });
-
                   const data = await res.json();
-
                   if (!res.ok || !data.success) {
                     setStatus("❌ " + (data.error || "Download failed"), "error");
                     return;
                   }
-
                   setStatus("✅ Done!", "success");
                   $("thumb").src = data.thumbnail || "";
                   $("title").textContent = data.title || "Unknown title";
@@ -398,9 +445,7 @@ jobs:
                   resultEl.classList.add("show");
                 } catch (err) {
                   setStatus("❌ Network error: " + err.message, "error");
-                } finally {
-                  btn.disabled = false;
-                }
+                } finally { btn.disabled = false; }
               });
             </script>
           </body>
@@ -432,9 +477,10 @@ jobs:
 
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
-          grep -q "YouTube Downloader" index.html && echo "✅ HTML contains title" || exit 1
-          grep -q "fetch(\"/download\"" index.html && echo "✅ HTML has download fetch" || exit 1
-          echo "HTML size: $(wc -c < index.html) bytes"
+          grep -q "YouTube Downloader" index.html && echo "✅ title present" || exit 1
+          grep -q 'id="toggleKey"' index.html && echo "✅ show/hide button present" || exit 1
+          grep -q 'id="testKey"' index.html && echo "✅ test button present" || exit 1
+          grep -q 'id="keyStatus"' index.html && echo "✅ key status element present" || exit 1
 
           echo "=== Auth rejected (no key) ==="
           curl -s -o auth_test.txt -w "HTTP %{http_code}\n" \
@@ -442,7 +488,14 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
 
-          echo "=== Info (with key) ==="
+          echo "=== Auth rejected (wrong key) ==="
+          curl -s -o wrong_key.txt -w "HTTP %{http_code}\n" \
+            -X POST http://localhost:8080/info \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: sk-yt-wrong" \
+            -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
+
+          echo "=== Info (correct key) ==="
           curl -sf -X POST http://localhost:8080/info \
             -H "Content-Type: application/json" \
             -H "X-API-Key: $GENERATED_API_KEY" \
@@ -454,9 +507,6 @@ jobs:
             -H "X-API-Key: $GENERATED_API_KEY" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","quality":"360"}' | tee download.json
 
-          echo "=== Download response ==="
-          cat download.json
-
           kill $PID || true
 
       - uses: actions/upload-artifact@v3
@@ -466,6 +516,7 @@ jobs:
           path: |
             health.json
             auth_test.txt
+            wrong_key.txt
             info.json
             download.json
             index.html
@@ -552,7 +603,7 @@ jobs:
           echo "📋 Next steps on Oracle Cloud VPS:"
           echo "1. apt install -y python3 python3-venv ffmpeg"
           echo "2. mkdir -p /opt/youtube-downloader/templates && cd /opt/youtube-downloader"
-          echo "3. Save youtube_downloader.py + requirements.txt + templates/index.html"
+          echo "3. Save youtube_downloader.py, requirements.txt, templates/index.html"
           echo "4. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
           echo "5. echo 'API_KEYS=<your-key>' > .env"
           echo "6. Run: ./venv/bin/python youtube_downloader.py"
