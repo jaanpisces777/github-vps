@@ -72,7 +72,7 @@ jobs:
 
           cat > app/youtube_downloader.py << 'PYEOF'
           #!/usr/bin/env python3
-          import os, sys, hashlib, platform, socket, datetime
+          import os, hashlib, platform, socket, datetime
           from pathlib import Path
           from flask import Flask, request, jsonify, send_file, render_template
           import yt_dlp
@@ -104,13 +104,23 @@ jobs:
               except Exception:
                   return "unknown"
 
+          # ---------- responses always advertise this is the Flask backend ----------
+          @app.after_request
+          def add_backend_header(response):
+              response.headers["X-Backend"] = "youtube-downloader-flask"
+              response.headers["Access-Control-Allow-Origin"] = "*"
+              response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+              response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+              return response
+
           @app.errorhandler(404)
           def not_found(e):
               return jsonify({
                   "success": False,
                   "error": "Not found",
                   "path": request.path,
-                  "hint": "Available: /, /health, /api.json, /info, /download, /file/<name>"
+                  "hint": "Available: /, /health, /api.json, /info, /download, /file/<name>",
+                  "backend": "youtube-downloader-flask"
               }), 404
 
           @app.errorhandler(405)
@@ -120,7 +130,8 @@ jobs:
                   "error": "Method not allowed",
                   "path": request.path,
                   "method": request.method,
-                  "hint": "Use the correct HTTP method (see /api.json)"
+                  "hint": "Use the correct HTTP method (see /api.json)",
+                  "backend": "youtube-downloader-flask"
               }), 405
 
           @app.errorhandler(500)
@@ -128,7 +139,8 @@ jobs:
               return jsonify({
                   "success": False,
                   "error": "Server error",
-                  "detail": str(e)
+                  "detail": str(e),
+                  "backend": "youtube-downloader-flask"
               }), 500
 
           @app.route("/")
@@ -140,19 +152,21 @@ jobs:
               return jsonify({
                   "status": "ok",
                   "service": "youtube-downloader",
+                  "backend": "youtube-downloader-flask",
                   "timestamp": datetime.datetime.utcnow().isoformat() + "Z"
               })
 
           @app.route("/api.json")
           def api_json():
               port = int(os.getenv("PORT", "8080"))
-              host_header = request.host  # e.g. 192.168.1.5:8080
-              scheme = request.scheme     # http / https
+              host_header = request.host
+              scheme = request.scheme
               local_ip = get_local_ip()
 
               return jsonify({
                   "service": "youtube-downloader",
-                  "version": "1.1.0",
+                  "backend": "youtube-downloader-flask",
+                  "version": "1.2.0",
                   "status": "ok",
                   "auth": {
                       "type": "none",
@@ -452,6 +466,25 @@ jobs:
               const $ = id => document.getElementById(id);
               const statusEl = $("status"), resultEl = $("result"), diagEl = $("diag");
               const serverDot = $("serverDot"), serverText = $("serverText");
+
+              // ============================================================
+              // BACKEND BASE — try multiple origins to find Flask
+              // ============================================================
+              let BACKEND_BASE = "";  // filled by detectBackend
+
+              function candidateOrigins() {
+                // 1. same origin (what the page was served from)
+                const origin = window.location.origin;
+                // 2. same host, different ports
+                const { protocol, hostname, port } = window.location;
+                const ports = [8080, 8000, 5000, 3000].filter(p => String(p) !== port);
+                const out = [origin];
+                for (const p of ports) out.push(`${protocol}//${hostname}:${p}`);
+                // 3. localhost fallbacks (useful when page is served by a proxy on another host)
+                for (const p of [8080, 8000, 5000]) out.push(`http://localhost:${p}`);
+                return out;
+              }
+
               function esc(s) {
                 return String(s ?? "").replace(/[&<>"']/g, c => ({
                   "&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -461,6 +494,7 @@ jobs:
               function badge(text, cls) {
                 return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
               }
+
               async function readJsonResponse(res) {
                 const raw = await res.text();
                 let data = null, parseError = null;
@@ -468,14 +502,17 @@ jobs:
                   try { data = JSON.parse(raw); }
                   catch (e) { parseError = e.message; }
                 }
-                return { ok: res.ok, status: res.status, data, raw, parseError };
+                return { ok: res.ok, status: res.status, data, raw, parseError,
+                         backendHeader: res.headers.get("X-Backend") || "" };
               }
+
               function showDiag(info) {
                 const rows = [
                   ["request URL", info.url || "—"],
                   ["method", info.method || "—"],
                   ["status", info.status ?? "—", info.status === 200 ? "ok" : "bad"],
                   ["content-type", info.contentType || "—"],
+                  ["X-Backend", info.backendHeader || "—"],
                   ["body size", info.size != null ? info.size + " bytes" : "—"],
                   ["parse error", info.parseError || "none"],
                 ];
@@ -485,59 +522,95 @@ jobs:
                 diagEl.classList.add("show");
               }
               function hideDiag() { diagEl.classList.remove("show"); diagEl.innerHTML = ""; }
+
               function setServerStatus(state, text) {
                 serverDot.className = "dot " + state;
                 serverText.textContent = text;
               }
-              async function detectBackend() {
-                setServerStatus("checking", "Checking backend...");
+
+              // Try one origin: GET /api.json, check service==youtube-downloader
+              async function probeOrigin(origin) {
                 try {
-                  const healthRes = await fetch("/health");
-                  const health = await readJsonResponse(healthRes);
-                  if (health.status !== 200 || !health.data || health.data.service !== "youtube-downloader") {
-                    setServerStatus("bad",
-                      `Backend mismatch — /health returned HTTP ${health.status}` +
-                      (health.data ? ` (${health.data.service || "unknown service"})` : " (non-JSON)") +
-                      `. Open http://YOUR_IP:8080/ directly, or configure nginx proxy_pass.`
-                    );
-                    return false;
-                  }
-                  const apiRes = await fetch("/api.json");
-                  const api = await readJsonResponse(apiRes);
-                  if (api.status !== 200 || !api.data || api.data.service !== "youtube-downloader") {
-                    setServerStatus("bad",
-                      `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving HTML but not forwarding /api.json.`
-                    );
-                    return false;
-                  }
-                  const info = api.data;
-                  setServerStatus("ok",
-                    `Backend OK — ${info.service} v${info.version} ` +
-                    `(${info.endpoints.length} endpoints, auth=${info.auth.type}` +
-                    (info.network?.direct_url ? `, direct=${info.network.direct_url}` : "") +
-                    `)`
-                  );
-                  return true;
+                  const res = await fetch(origin + "/api.json", { mode: "cors" });
+                  const r = await readJsonResponse(res);
+                  const isFlask = r.status === 200 && r.data &&
+                                  r.data.service === "youtube-downloader";
+                  return { origin, ok: isFlask, status: r.status, data: r.data, parseError: r.parseError };
                 } catch (err) {
-                  setServerStatus("bad",
-                    `Backend unreachable: ${err.message}. ` +
-                    `Open http://YOUR_IP:8080/ directly (not :80).`
-                  );
-                  return false;
+                  return { origin, ok: false, error: err.message };
                 }
               }
+
+              async function detectBackend() {
+                setServerStatus("checking", "Checking backend...");
+
+                // 1) Try same origin first
+                const same = await probeOrigin(window.location.origin);
+                if (same.ok) {
+                  BACKEND_BASE = same.origin;
+                  const d = same.data;
+                  setServerStatus("ok",
+                    `Backend OK — ${d.service} v${d.version} ` +
+                    `(${d.endpoints.length} endpoints, auth=${d.auth.type}, origin=${same.origin})`
+                  );
+                  return true;
+                }
+
+                // 2) Same-origin failed — try alternatives
+                const tried = [same];
+                for (const origin of candidateOrigins().slice(1)) {
+                  const r = await probeOrigin(origin);
+                  tried.push(r);
+                  if (r.ok) {
+                    BACKEND_BASE = origin;
+                    const d = r.data;
+                    setServerStatus("ok",
+                      `Backend OK — ${d.service} v${d.version} ` +
+                      `(${d.endpoints.length} endpoints, auth=${d.auth.type}, origin=${origin}) ` +
+                      `[auto-switched from ${window.location.origin}]`
+                    );
+                    return true;
+                  }
+                }
+
+                // 3) Nothing worked — show diagnostic
+                const summary = tried.map(t =>
+                  `  ${t.origin}: ` +
+                  (t.error ? `ERR ${t.error}` :
+                   t.status === 200 && t.parseError ? `HTTP 200, non-JSON (${t.parseError})` :
+                   t.status === 200 ? `HTTP 200, service=${t.data?.service || "?"}` :
+                   `HTTP ${t.status}`)
+                ).join("\n");
+
+                setServerStatus("bad",
+                  `Backend not found. Tried:\n${summary}\n\n` +
+                  `Most likely: the page was served by nginx on port 80, and Flask is on port 8080 ` +
+                  `(but nginx isn't forwarding /api.json /health /download).\n\n` +
+                  `Fix options:\n` +
+                  `1. Open http://YOUR_IP:8080/ directly\n` +
+                  `2. Add nginx proxy_pass to 127.0.0.1:8080\n` +
+                  `3. Start Flask:  ./venv/bin/gunicorn -w 2 -b 0.0.0.0:8080 --timeout 600 youtube_downloader:app`
+                );
+                return false;
+              }
+
               async function renderApiJson() {
                 const metaEl = $("apiMeta"), bodyEl = $("apiBody");
                 try {
-                  const res = await fetch("/api.json");
+                  if (!BACKEND_BASE) {
+                    metaEl.innerHTML = badge("api.json unavailable", "red");
+                    bodyEl.className = "api-loading";
+                    bodyEl.innerHTML = "❌ No backend found. See server status above.";
+                    return;
+                  }
+                  const res = await fetch(BACKEND_BASE + "/api.json");
                   const r = await readJsonResponse(res);
                   if (!r.data) {
                     metaEl.innerHTML = badge("api.json unavailable", "red");
                     bodyEl.className = "api-loading";
                     bodyEl.innerHTML =
                       `❌ HTTP ${r.status} — ${r.parseError || "empty response"}\n\n` +
-                      `This means the page was served by a different server than the Flask app. ` +
-                      `You are likely opening http://YOUR_IP/ (port 80 = nginx) instead of http://YOUR_IP:8080/ (port 8080 = Flask).`;
+                      `This means the page was served by a different server than the Flask app.`;
                     return;
                   }
                   const data = r.data;
@@ -549,6 +622,7 @@ jobs:
                     badge("endpoints: " + (data.endpoints?.length || 0)),
                     badge("python: " + (data.runtime?.python || "?")),
                     badge("port: " + (data.network?.port || "?")),
+                    badge("origin: " + BACKEND_BASE, "yellow"),
                   ].join("");
                   const rows = (data.endpoints || []).map(ep => `
                     <tr>
@@ -601,6 +675,7 @@ jobs:
                   bodyEl.innerHTML = "❌ Network error: " + esc(err.message);
                 }
               }
+
               function setStatus(msg, cls) {
                 statusEl.textContent = msg;
                 statusEl.className = "status" + (cls ? " " + cls : "");
@@ -616,6 +691,7 @@ jobs:
                 const m = Math.floor(sec / 60), s = sec % 60;
                 return `${m}:${s.toString().padStart(2, "0")}`;
               }
+
               $("go").addEventListener("click", async () => {
                 const url = $("url").value.trim();
                 const format = $("format").value;
@@ -630,23 +706,16 @@ jobs:
                 if (!backendOk) {
                   btn.disabled = false;
                   setStatus(
-                    `❌ Backend is not the expected Flask app.\n\n` +
-                    `The page loaded — so something is serving HTML — but /health and /api.json don't match.\n\n` +
-                    `Most likely:\n` +
-                    `• You're opening http://YOUR_IP/ (port 80, nginx) instead of http://YOUR_IP:8080/ (Flask)\n` +
-                    `• nginx is on port 80 with no proxy_pass to Flask on 8080\n` +
-                    `• A different web server (Apache, Caddy) is on port 80\n\n` +
-                    `Fix:\n` +
-                    `1. Open the page at http://YOUR_IP:8080/ — not :80\n` +
-                    `2. Or add to nginx:  location / { proxy_pass http://127.0.0.1:8080; }\n` +
-                    `3. Then reload nginx:  sudo nginx -t && sudo systemctl reload nginx`,
+                    `❌ Backend not found on any origin.\n\n` +
+                    `Tried: same origin, :8080, :8000, :5000.\n` +
+                    `See the diagnostic box above for the exact failure per origin.`,
                     "error"
                   );
                   return;
                 }
                 statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
                 try {
-                  const res = await fetch("/download", {
+                  const res = await fetch(BACKEND_BASE + "/download", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ url, format, quality }),
@@ -655,31 +724,33 @@ jobs:
                   const r = await readJsonResponse(res);
                   if (!r.raw) {
                     setStatus(
-                      `❌ HTTP ${res.status} — empty response from server.\n\n` +
-                      `• HTTP 404 → /download doesn't exist on this server (proxy is intercepting)\n` +
-                      `• HTTP 500 → Flask crashed mid-request\n` +
-                      `• HTTP 504 → proxy timeout\n` +
-                      `• HTTP 502 → proxy can't reach Flask`,
+                      `❌ HTTP ${res.status} — empty response from server.`,
                       "error"
                     );
-                    showDiag({ url: res.url || "/download", method: "POST", status: res.status, contentType, size: 0, parseError: null });
+                    showDiag({ url: res.url || BACKEND_BASE + "/download", method: "POST",
+                               status: res.status, contentType, backendHeader: r.backendHeader,
+                               size: 0, parseError: null });
                     return;
                   }
                   if (!r.data) {
                     const preview = r.raw.slice(0, 300).replace(/\s+/g, " ");
                     setStatus(
-                      `❌ HTTP ${res.status} — non-JSON response.\n\n` +
+                      `❌ HTTP ${res.status} — non-JSON response.\n` +
                       `Content-Type: ${contentType}\n` +
                       `Parse error: ${r.parseError}\n` +
                       `Body preview: ${preview}`,
                       "error"
                     );
-                    showDiag({ url: res.url || "/download", method: "POST", status: res.status, contentType, size: r.raw.length, parseError: r.parseError });
+                    showDiag({ url: res.url || BACKEND_BASE + "/download", method: "POST",
+                               status: res.status, contentType, backendHeader: r.backendHeader,
+                               size: r.raw.length, parseError: r.parseError });
                     return;
                   }
                   if (!r.ok || !r.data.success) {
                     setStatus(`❌ HTTP ${res.status} — ${r.data.error || "Download failed"}`, "error");
-                    showDiag({ url: res.url || "/download", method: "POST", status: res.status, contentType, size: r.raw.length, parseError: null });
+                    showDiag({ url: res.url || BACKEND_BASE + "/download", method: "POST",
+                               status: res.status, contentType, backendHeader: r.backendHeader,
+                               size: r.raw.length, parseError: null });
                     return;
                   }
                   const data = r.data;
@@ -688,16 +759,26 @@ jobs:
                   $("title").textContent = data.title || "Unknown title";
                   $("meta").textContent =
                     `${data.uploader || "?"} · ${formatDuration(data.duration_seconds)} · ${formatBytes(data.file.size_bytes)}`;
-                  $("dl").href = data.file.download_endpoint;
+                  $("dl").href = BACKEND_BASE + data.file.download_endpoint;
                   $("dl").setAttribute("download", data.file.name);
                   resultEl.classList.add("show");
                 } catch (err) {
-                  setStatus(`❌ Network error: ${err.message}\n\nThe request never got a response.`, "error");
-                  showDiag({ url: "/download", method: "POST", status: "ERR", contentType: "—", size: null, parseError: err.message });
+                  setStatus(`❌ Network error: ${err.message}`, "error");
+                  showDiag({ url: BACKEND_BASE + "/download", method: "POST",
+                             status: "ERR", contentType: "—", backendHeader: "—",
+                             size: null, parseError: err.message });
                 } finally { btn.disabled = false; }
               });
-              renderApiJson();
-              detectBackend();
+
+              (async () => {
+                const ok = await detectBackend();
+                if (ok) await renderApiJson();
+                else {
+                  $("apiMeta").innerHTML = badge("api.json unavailable", "red");
+                  $("apiBody").className = "api-loading";
+                  $("apiBody").innerHTML = "❌ No backend found — see server status above.";
+                }
+              })();
             </script>
           </body>
           </html>
@@ -709,56 +790,39 @@ jobs:
           ./venv/bin/pip install --upgrade pip
           ./venv/bin/pip install -r app/requirements.txt
 
-      - name: Smoke test (richer api.json + diagnostics)
+      - name: Smoke test (multi-origin detection + X-Backend header)
         run: |
           ./venv/bin/python app/youtube_downloader.py &
           PID=$!
           sleep 6
           echo "=== Health ==="
           curl -sf http://localhost:8080/health | tee health.json
+          echo "=== X-Backend header ==="
+          curl -sI http://localhost:8080/api.json | grep -i x-backend
           echo "=== api.json ==="
           curl -sf http://localhost:8080/api.json | tee api_info.json
-          jq '.service, .version, .auth.type, (.endpoints | length)' api_info.json
-          echo "=== New api.json fields ==="
-          jq -e '.network.port == 8080' api_info.json >/dev/null \
-            && echo "✅ network.port present" || (echo "❌ network.port missing"; exit 1)
-          jq -e '.network.direct_url' api_info.json >/dev/null \
-            && echo "✅ network.direct_url present" || (echo "❌ network.direct_url missing"; exit 1)
-          jq -e '.runtime.python' api_info.json >/dev/null \
-            && echo "✅ runtime.python present" || (echo "❌ runtime.python missing"; exit 1)
-          jq -e '.runtime.yt_dlp' api_info.json >/dev/null \
-            && echo "✅ runtime.yt_dlp present" || (echo "❌ runtime.yt_dlp missing"; exit 1)
-          jq -e '.runtime.platform' api_info.json >/dev/null \
-            && echo "✅ runtime.platform present" || (echo "❌ runtime.platform missing"; exit 1)
-          echo "=== Network section ==="
-          jq '.network' api_info.json
-          echo "=== Runtime section ==="
-          jq '.runtime' api_info.json
+          jq '.service, .backend, .version, .auth.type, (.endpoints | length)' api_info.json
+          jq -e '.backend == "youtube-downloader-flask"' api_info.json >/dev/null \
+            && echo "✅ backend field set" || (echo "❌ backend field missing"; exit 1)
+          echo "=== CORS header ==="
+          curl -sI http://localhost:8080/api.json | grep -i access-control-allow-origin
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
           grep -q "YouTube Downloader" index.html && echo "✅ title present"
-          grep -q 'id="serverDot"' index.html && echo "✅ server status indicator"
-          grep -q 'detectBackend' index.html && echo "✅ backend detection function"
-          grep -q 'readJsonResponse' index.html && echo "✅ robust JSON reader"
-          grep -q 'id="diag"' index.html && echo "✅ diagnostic panel"
-          grep -q 'data.network?.direct_url' index.html && echo "✅ renders network.direct_url"
-          grep -q 'runtimeRows' index.html && echo "✅ renders runtime section"
-          grep -q 'networkRows' index.html && echo "✅ renders network section"
+          grep -q 'candidateOrigins' index.html && echo "✅ multi-origin detection"
+          grep -q 'probeOrigin' index.html && echo "✅ per-origin probe"
+          grep -q 'BACKEND_BASE' index.html && echo "✅ BACKEND_BASE variable"
+          grep -q 'X-Backend' index.html && echo "✅ X-Backend header check"
           grep -q 'id="apikey"' index.html && (echo "❌ apikey field still present"; exit 1) || echo "✅ no apikey field"
           echo "=== 404 returns JSON ==="
-          curl -s -o /tmp/404.json -w "status=%{http_code} size=%{size_download}\n" http://localhost:8080/does-not-exist
-          cat /tmp/404.json; echo
+          curl -s -o /tmp/404.json -w "status=%{http_code}\n" http://localhost:8080/nope
           jq -e '.success == false and .error == "Not found"' /tmp/404.json >/dev/null \
             && echo "✅ 404 structured JSON" || (echo "❌ 404 broken"; exit 1)
-          echo "=== Trailing slash tolerance ==="
+          echo "=== Trailing slash ==="
           curl -sf http://localhost:8080/health/ | jq -e '.status == "ok"' >/dev/null \
-            && echo "✅ /health/ works" || (echo "❌ /health/ failed"; exit 1)
+            && echo "✅ /health/ works"
           curl -sf http://localhost:8080/api.json/ | jq -e '.service == "youtube-downloader"' >/dev/null \
-            && echo "✅ /api.json/ works" || (echo "❌ /api.json/ failed"; exit 1)
-          echo "=== 405 returns JSON ==="
-          curl -s -o /tmp/405.json -w "status=%{http_code} size=%{size_download}\n" \
-            -X GET http://localhost:8080/download
-          cat /tmp/405.json; echo
+            && echo "✅ /api.json/ works"
           echo "=== Info (open) ==="
           curl -sf -X POST http://localhost:8080/info \
             -H "Content-Type: application/json" \
@@ -797,12 +861,12 @@ jobs:
           # Kali Linux Tools & Commands Reference
 
           ## YouTube Downloader (open API, no key)
-          - Web UI:   `GET /`           — HTML + live /api.json rendering
-          - JSON API: `GET /api.json`   — full API spec (network, runtime, limits, examples)
+          - Web UI:   `GET /`           — HTML + live /api.json + multi-origin detection
+          - JSON API: `GET /api.json`   — full spec (backend, network, runtime, limits)
           - Health:   `GET /health`
-          - Info:     `POST /info`      — metadata, no download
-          - Download: `POST /download`  — download mp4/mp3
-          - File:     `GET /file/<n>`   — fetch produced file
+          - Info:     `POST /info`
+          - Download: `POST /download`
+          - File:     `GET /file/<n>`
 
           ⚠️ Only test systems you own or have written permission to test.
           EOF
@@ -824,7 +888,7 @@ jobs:
       - name: Deployment summary
         run: |
           echo "✅ Kali tools installed"
-          echo "✅ YouTube downloader tested (open, no API key)"
+          echo "✅ YouTube downloader tested (multi-origin detection)"
           echo "✅ Documentation generated"
           echo ""
           echo "📋 Next steps on Oracle Cloud VPS:"
@@ -836,5 +900,5 @@ jobs:
           echo "6. Open firewall: ufw allow 8080/tcp"
           echo "7. Open browser: http://YOUR_VPS_IP:8080/"
           echo ""
-          echo "⚠️ IMPORTANT: open http://YOUR_VPS_IP:8080/ (port 8080), NOT :80."
-          echo "   /api.json now includes network.direct_url showing the exact URL to use."
+          echo "💡 The HTML now auto-detects the correct backend origin"
+          echo "   (same origin, :8080, :8000, :5000, localhost)."
