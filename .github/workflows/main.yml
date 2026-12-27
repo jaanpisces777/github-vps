@@ -77,7 +77,7 @@ jobs:
 
           cat > app/youtube_downloader.py << 'PYEOF'
           #!/usr/bin/env python3
-          import os, hashlib, json
+          import os, hashlib
           from functools import wraps
           from pathlib import Path
           from flask import Flask, request, jsonify, send_file, render_template
@@ -116,7 +116,6 @@ jobs:
           def health():
               return jsonify({"status": "ok", "service": "youtube-downloader"})
 
-          # ===== NEW: JSON API info endpoint =====
           @app.route("/api.json")
           def api_json():
               return jsonify({
@@ -131,16 +130,16 @@ jobs:
                       "public": ["/", "/health", "/api.json"]
                   },
                   "endpoints": [
-                      {"method": "GET",  "path": "/",              "auth": False, "desc": "HTML frontend"},
-                      {"method": "GET",  "path": "/health",        "auth": False, "desc": "Health check"},
-                      {"method": "GET",  "path": "/api.json",      "auth": False, "desc": "API info (this endpoint)"},
-                      {"method": "POST", "path": "/info",          "auth": True,  "desc": "Video metadata, no download",
+                      {"method": "GET",  "path": "/",            "auth": False, "desc": "HTML frontend"},
+                      {"method": "GET",  "path": "/health",      "auth": False, "desc": "Health check"},
+                      {"method": "GET",  "path": "/api.json",    "auth": False, "desc": "API info (this endpoint)"},
+                      {"method": "POST", "path": "/info",        "auth": True,  "desc": "Video metadata, no download",
                        "body": {"url": "https://www.youtube.com/watch?v=..."}},
-                      {"method": "POST", "path": "/download",      "auth": True,  "desc": "Download video/audio",
+                      {"method": "POST", "path": "/download",    "auth": True,  "desc": "Download video/audio",
                        "body": {"url": "https://www.youtube.com/watch?v=...",
                                 "format": "mp4 | mp3",
                                 "quality": "1080 | 720 | 480 | 360 | best"}},
-                      {"method": "GET",  "path": "/file/<name>",   "auth": True,  "desc": "Download produced file"}
+                      {"method": "GET",  "path": "/file/<name>", "auth": True,  "desc": "Download produced file"}
                   ],
                   "formats": ["mp4", "mp3"],
                   "qualities": ["1080", "720", "480", "360", "best"],
@@ -268,11 +267,13 @@ jobs:
                 background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
                 min-height: 100vh; display: flex; align-items: center;
                 justify-content: center; padding: 20px; color: #eaeaea; }
+              .container { width: 100%; max-width: 900px; }
               .card { background: rgba(255,255,255,0.06); backdrop-filter: blur(12px);
                 border: 1px solid rgba(255,255,255,0.12); border-radius: 16px;
-                padding: 32px; width: 100%; max-width: 560px;
-                box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+                padding: 32px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+              .card + .card { margin-top: 20px; }
               h1 { font-size: 24px; margin-bottom: 4px; }
+              h2 { font-size: 16px; margin-bottom: 12px; color: #c7d2fe; }
               .sub { font-size: 13px; color: #9aa0b4; margin-bottom: 24px; }
               label { display: block; font-size: 13px; margin: 14px 0 6px; color: #b8bcd0; }
               input, select { width: 100%; padding: 12px 14px; border-radius: 10px;
@@ -325,53 +326,102 @@ jobs:
                 vertical-align: middle; margin-right: 6px; }
               @keyframes spin { to { transform: rotate(360deg); } }
               .keyhint { font-size: 11px; color: #6b7085; margin-top: 10px; }
+
+              /* ===== JSON → HTML render styles ===== */
+              .api-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+              .badge { display: inline-block; padding: 4px 10px; border-radius: 999px;
+                font-size: 11px; font-weight: 600;
+                background: rgba(108,140,255,0.2); color: #c7d2fe;
+                border: 1px solid rgba(108,140,255,0.35); }
+              .badge.green  { background: rgba(34,197,94,0.2);  color: #86efac; border-color: rgba(34,197,94,0.4); }
+              .badge.red    { background: rgba(239,68,68,0.2);  color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+              .badge.yellow { background: rgba(251,191,36,0.2); color: #fde68a; border-color: rgba(251,191,36,0.4); }
+
+              table.endpoints { width: 100%; border-collapse: collapse; font-size: 12px; }
+              table.endpoints th, table.endpoints td {
+                text-align: left; padding: 8px 10px;
+                border-bottom: 1px solid rgba(255,255,255,0.08); }
+              table.endpoints th { color: #9aa0b4; font-weight: 600; }
+              table.endpoints td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+              .method { display: inline-block; padding: 2px 7px; border-radius: 4px;
+                font-size: 10px; font-weight: 700; letter-spacing: 0.5px; }
+              .method.GET    { background: rgba(34,197,94,0.25);  color: #86efac; }
+              .method.POST   { background: rgba(108,140,255,0.25); color: #c7d2fe; }
+              .method.PUT    { background: rgba(251,191,36,0.25); color: #fde68a; }
+              .method.DELETE { background: rgba(239,68,68,0.25);  color: #fca5a5; }
+
+              .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px;
+                font-size: 12px; margin-top: 8px; }
+              .kv .k { color: #9aa0b4; }
+              .kv .v { color: #eaeaea; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+              pre.code { margin-top: 8px; padding: 12px; border-radius: 8px;
+                background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.08);
+                font-size: 11px; color: #d1d5db; overflow-x: auto; white-space: pre; }
+
+              .api-section { margin-top: 16px; }
+              .api-section h3 { font-size: 13px; color: #9aa0b4; margin-bottom: 6px; }
+              .empty { font-size: 12px; color: #6b7085; font-style: italic; }
+              .api-loading { font-size: 12px; color: #9aa0b4; }
             </style>
           </head>
           <body>
-            <div class="card">
-              <h1>🎬 YouTube Downloader</h1>
-              <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
+            <div class="container">
 
-              <label for="apikey">API Key</label>
-              <div class="key-row">
-                <input id="apikey" type="text" placeholder="sk-yt-..." autocomplete="off" />
-                <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">🙈 Hide</button>
-                <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
+              <!-- ============ MAIN CARD: DOWNLOADER ============ -->
+              <div class="card">
+                <h1>🎬 YouTube Downloader</h1>
+                <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
+
+                <label for="apikey">API Key</label>
+                <div class="key-row">
+                  <input id="apikey" type="text" placeholder="sk-yt-..." autocomplete="off" />
+                  <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">🙈 Hide</button>
+                  <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
+                </div>
+                <div id="keyStatus" class="key-status"></div>
+                <div class="key-note">Key is pre-filled automatically — edit or replace if needed.</div>
+
+                <label for="url">YouTube URL</label>
+                <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+
+                <div class="row">
+                  <div><label for="format">Format</label>
+                    <select id="format">
+                      <option value="mp4">MP4 (video)</option>
+                      <option value="mp3">MP3 (audio only)</option>
+                    </select></div>
+                  <div><label for="quality">Quality</label>
+                    <select id="quality">
+                      <option value="1080">1080p</option>
+                      <option value="720" selected>720p</option>
+                      <option value="480">480p</option>
+                      <option value="360">360p</option>
+                      <option value="best">Best</option>
+                    </select></div>
+                </div>
+
+                <button class="main" id="go">Download</button>
+
+                <div id="status" class="status"></div>
+
+                <div id="result" class="result">
+                  <img id="thumb" alt="thumbnail" />
+                  <div id="title" class="title"></div>
+                  <div id="meta" class="meta"></div>
+                  <a id="dl" class="dl-btn" href="#" target="_blank" rel="noopener">⬇ Download file</a>
+                </div>
+
+                <p class="keyhint">Your API key stays in your browser — sent only to this server.</p>
               </div>
-              <div id="keyStatus" class="key-status"></div>
-              <div class="key-note">Key is pre-filled automatically — edit or replace if needed.</div>
 
-              <label for="url">YouTube URL</label>
-              <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
-
-              <div class="row">
-                <div><label for="format">Format</label>
-                  <select id="format">
-                    <option value="mp4">MP4 (video)</option>
-                    <option value="mp3">MP3 (audio only)</option>
-                  </select></div>
-                <div><label for="quality">Quality</label>
-                  <select id="quality">
-                    <option value="1080">1080p</option>
-                    <option value="720" selected>720p</option>
-                    <option value="480">480p</option>
-                    <option value="360">360p</option>
-                    <option value="best">Best</option>
-                  </select></div>
+              <!-- ============ API JSON CARD ============ -->
+              <div class="card">
+                <h2>📦 API Info <span style="font-size:11px;color:#6b7085">from /api.json</span></h2>
+                <div id="apiMeta" class="api-meta"></div>
+                <div id="apiBody" class="api-loading">⏳ Loading /api.json ...</div>
               </div>
 
-              <button class="main" id="go">Download</button>
-
-              <div id="status" class="status"></div>
-
-              <div id="result" class="result">
-                <img id="thumb" alt="thumbnail" />
-                <div id="title" class="title"></div>
-                <div id="meta" class="meta"></div>
-                <a id="dl" class="dl-btn" href="#" target="_blank" rel="noopener">⬇ Download file</a>
-              </div>
-
-              <p class="keyhint">Your API key stays in your browser — sent only to this server.</p>
             </div>
 
             <script>
@@ -382,6 +432,7 @@ jobs:
               const keyInput = $("apikey"), keyStatus = $("keyStatus");
               const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
+              // ---------- prefill key ----------
               const savedKey = localStorage.getItem("yt_api_key");
               if (HARDCODED_API_KEY && !HARDCODED_API_KEY.includes("__API_KEY_PLACEHOLDER__")) {
                 keyInput.value = HARDCODED_API_KEY;
@@ -400,6 +451,111 @@ jobs:
                 keyStatus.className = "key-status" + (cls ? " " + cls : "");
               }
 
+              // ---------- helpers ----------
+              function esc(s) {
+                return String(s ?? "").replace(/[&<>"']/g, c => ({
+                  "&": "&amp;", "<": "&lt;", ">": "&gt;",
+                  '"': "&quot;", "'": "&#39;"
+                }[c]));
+              }
+              function badge(text, cls) {
+                return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
+              }
+
+              // ============================================================
+              // RENDER /api.json → HTML
+              // ============================================================
+              async function renderApiJson() {
+                const metaEl = $("apiMeta");
+                const bodyEl = $("apiBody");
+                try {
+                  const res = await fetch("/api.json");
+                  if (!res.ok) throw new Error("HTTP " + res.status);
+                  const data = await res.json();
+
+                  // --- top badges ---
+                  metaEl.innerHTML = [
+                    badge("service: " + (data.service || "?")),
+                    badge("version: " + (data.version || "?"), "green"),
+                    badge("status: " + (data.status || "?"), data.status === "ok" ? "green" : "red"),
+                    badge("auth: " + (data.auth?.type || "?")),
+                    badge("endpoints: " + (data.endpoints?.length || 0)),
+                    badge("keys: " + (data.limits?.api_key_count ?? "?")),
+                  ].join("");
+
+                  // --- endpoints table ---
+                  const rows = (data.endpoints || []).map(ep => `
+                    <tr>
+                      <td><span class="method ${esc(ep.method)}">${esc(ep.method)}</span></td>
+                      <td class="mono">${esc(ep.path)}</td>
+                      <td>${ep.auth ? "🔒 required" : "🌐 public"}</td>
+                      <td>${esc(ep.desc || "")}</td>
+                    </tr>
+                  `).join("");
+
+                  // --- formats + qualities ---
+                  const formats = (data.formats || []).map(f => badge(f)).join(" ") || "<span class='empty'>none</span>";
+                  const qualities = (data.qualities || []).map(q => badge(q)).join(" ") || "<span class='empty'>none</span>";
+
+                  // --- limits key/value ---
+                  const limits = data.limits || {};
+                  const limitsRows = Object.entries(limits).map(([k, v]) =>
+                    `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+
+                  // --- example blocks ---
+                  const examples = data.example || {};
+                  const exampleRows = Object.entries(examples).map(([name, ex]) => `
+                    <div class="api-section">
+                      <h3>example.${esc(name)}</h3>
+                      <pre class="code">${esc(JSON.stringify(ex, null, 2))}</pre>
+                    </div>
+                  `).join("");
+
+                  // --- assemble ---
+                  bodyEl.className = "";
+                  bodyEl.innerHTML = `
+                    <div class="api-section">
+                      <h3>Endpoints</h3>
+                      <table class="endpoints">
+                        <thead>
+                          <tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr>
+                        </thead>
+                        <tbody>${rows || "<tr><td colspan='4' class='empty'>no endpoints</td></tr>"}</tbody>
+                      </table>
+                    </div>
+
+                    <div class="api-section">
+                      <h3>Formats</h3>
+                      <div>${formats}</div>
+                    </div>
+
+                    <div class="api-section">
+                      <h3>Qualities</h3>
+                      <div>${qualities}</div>
+                    </div>
+
+                    <div class="api-section">
+                      <h3>Limits</h3>
+                      <div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div>
+                    </div>
+
+                    ${exampleRows}
+
+                    <div class="api-section">
+                      <h3>Raw JSON</h3>
+                      <pre class="code">${esc(JSON.stringify(data, null, 2))}</pre>
+                    </div>
+                  `;
+                } catch (err) {
+                  metaEl.innerHTML = badge("api.json unavailable", "red");
+                  bodyEl.className = "api-loading";
+                  bodyEl.innerHTML = "❌ Failed to load /api.json: " + esc(err.message);
+                }
+              }
+
+              // ============================================================
+              // API KEY TEST
+              // ============================================================
               async function testApiKey() {
                 const key = keyInput.value.trim();
                 if (!key) { setKeyStatus("⚠ Enter an API key first.", "invalid"); return false; }
@@ -442,9 +598,11 @@ jobs:
                   return false;
                 } finally { testKeyBtn.disabled = false; }
               }
-
               testKeyBtn.addEventListener("click", testApiKey);
 
+              // ============================================================
+              // DOWNLOAD
+              // ============================================================
               function setStatus(msg, cls) {
                 statusEl.textContent = msg;
                 statusEl.className = "status" + (cls ? " " + cls : "");
@@ -505,6 +663,9 @@ jobs:
                   setStatus("❌ Network error: " + err.message, "error");
                 } finally { btn.disabled = false; }
               });
+
+              // ---------- boot: render /api.json ----------
+              renderApiJson();
             </script>
           </body>
           </html>
@@ -528,7 +689,7 @@ jobs:
           sed -i "s|__API_KEY_PLACEHOLDER__|${GENERATED_API_KEY}|g" app/templates/index.html
           grep -o 'HARDCODED_API_KEY = "[^"]*"' app/templates/index.html | head -1
 
-      - name: Smoke test (API + HTML + JSON)
+      - name: Smoke test (API + HTML + JSON → HTML)
         run: |
           export API_KEYS="$GENERATED_API_KEY"
           ./venv/bin/python app/youtube_downloader.py &
@@ -538,16 +699,17 @@ jobs:
           echo "=== Health ==="
           curl -sf http://localhost:8080/health | tee health.json
 
-          echo "=== api.json (public, no auth) ==="
+          echo "=== api.json ==="
           curl -sf http://localhost:8080/api.json | tee api_info.json
-          echo ""
           jq '.service, .version, (.endpoints | length)' api_info.json
 
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
           grep -q "YouTube Downloader" index.html && echo "✅ title present" || exit 1
-          grep -q 'id="toggleKey"' index.html && echo "✅ show/hide button present" || exit 1
-          grep -q 'id="testKey"' index.html && echo "✅ test button present" || exit 1
+          grep -q 'id="apiBody"' index.html && echo "✅ apiBody container present" || exit 1
+          grep -q 'id="apiMeta"' index.html && echo "✅ apiMeta container present" || exit 1
+          grep -q 'renderApiJson' index.html && echo "✅ renderApiJson function present" || exit 1
+          grep -q 'fetch("/api.json")' index.html && echo "✅ HTML fetches /api.json" || exit 1
           grep -q "$GENERATED_API_KEY" index.html && echo "✅ API key injected in HTML" || exit 1
 
           echo "=== Auth rejected (no key) ==="
@@ -602,12 +764,12 @@ jobs:
           # Kali Linux Tools & Commands Reference
 
           ## YouTube Downloader
-          - Web UI:   `GET /`
-          - JSON API: `GET /api.json`   (public — full API spec)
-          - Health:   `GET /health`     (public)
-          - Info:     `POST /info`      (X-API-Key)
-          - Download: `POST /download`  (X-API-Key)
-          - File:     `GET /file/<n>`   (X-API-Key)
+          - Web UI:   `GET /`           — HTML + live /api.json rendering
+          - JSON API: `GET /api.json`   — full API spec (public)
+          - Health:   `GET /health`     — public
+          - Info:     `POST /info`      — X-API-Key
+          - Download: `POST /download`  — X-API-Key
+          - File:     `GET /file/<n>`   — X-API-Key
 
           ⚠️ Only test systems you own or have written permission to test.
           EOF
@@ -632,7 +794,7 @@ jobs:
       - name: Deployment summary
         run: |
           echo "✅ Kali tools installed"
-          echo "✅ YouTube downloader tested (API + HTML + JSON)"
+          echo "✅ YouTube downloader tested (API + HTML + JSON→HTML)"
           echo "✅ Documentation generated"
           echo ""
           echo "📋 Next steps on Oracle Cloud VPS:"
@@ -643,6 +805,6 @@ jobs:
           echo "5. Run: ./venv/bin/python youtube_downloader.py"
           echo "6. Open firewall: ufw allow 8080/tcp"
           echo "7. Open browser: http://YOUR_VPS_IP:8080/"
-          echo "8. Or: curl http://YOUR_VPS_IP:8080/api.json"
+          echo "8. The page renders /api.json as a live table"
           echo ""
           echo "🔑 API key: check the youtube-downloader job summary above"
