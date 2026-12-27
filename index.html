@@ -115,7 +115,6 @@
 
     .hint { font-size: 11px; color: #6b7085; margin-top: 10px; }
 
-    /* Diagnostic box */
     .diag {
       margin-top: 18px;
       padding: 14px;
@@ -134,7 +133,6 @@
     .diag .ok { color: #4ade80; }
     .diag .bad { color: #ff6b6b; }
 
-    /* Server status indicator */
     .server-status {
       display: flex;
       align-items: center;
@@ -159,7 +157,6 @@
     .dot.checking { background: #fbbf24; animation: pulse 1s infinite; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-    /* JSON -> HTML render styles */
     .api-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
     .badge {
       display: inline-block;
@@ -197,7 +194,7 @@
 
     .kv {
       display: grid;
-      grid-template-columns: 140px 1fr;
+      grid-template-columns: 160px 1fr;
       gap: 6px 12px;
       font-size: 12px;
       margin-top: 8px;
@@ -226,12 +223,10 @@
 <body>
   <div class="container">
 
-    <!-- ============ MAIN CARD: DOWNLOADER ============ -->
     <div class="card">
       <h1>🎬 YouTube Downloader</h1>
       <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
 
-      <!-- Server status indicator -->
       <div class="server-status">
         <span class="dot checking" id="serverDot"></span>
         <span id="serverText">Checking backend...</span>
@@ -275,7 +270,6 @@
       <p class="hint">No API key required — all endpoints are open.</p>
     </div>
 
-    <!-- ============ API JSON CARD ============ -->
     <div class="card">
       <h2>📦 API Info <span style="font-size:11px;color:#6b7085">from /api.json</span></h2>
       <div id="apiMeta" class="api-meta"></div>
@@ -289,7 +283,6 @@
     const statusEl = $("status"), resultEl = $("result"), diagEl = $("diag");
     const serverDot = $("serverDot"), serverText = $("serverText");
 
-    // ---------- helpers ----------
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, c => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -300,7 +293,6 @@
       return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
     }
 
-    // Safely parse a response — never crashes on empty / non-JSON
     async function readJsonResponse(res) {
       const raw = await res.text();
       let data = null, parseError = null;
@@ -311,7 +303,6 @@
       return { ok: res.ok, status: res.status, data, raw, parseError };
     }
 
-    // Show diagnostic info about a request/response
     function showDiag(info) {
       const rows = [
         ["request URL", info.url || "—"],
@@ -326,28 +317,22 @@
       ).join("");
       diagEl.classList.add("show");
     }
-    function hideDiag() {
-      diagEl.classList.remove("show");
-      diagEl.innerHTML = "";
-    }
+    function hideDiag() { diagEl.classList.remove("show"); diagEl.innerHTML = ""; }
 
-    // ============================================================
-    // SERVER STATUS INDICATOR
-    // ============================================================
     function setServerStatus(state, text) {
       serverDot.className = "dot " + state;
       serverText.textContent = text;
     }
 
-    // Probe /health and /api.json — if either fails, backend is not our Flask app
+    // ============================================================
+    // BACKEND DETECTION — probes /health, /api.json, /server-info
+    // ============================================================
     async function detectBackend() {
       setServerStatus("checking", "Checking backend...");
       try {
         const healthRes = await fetch("/health");
         const health = await readJsonResponse(healthRes);
-
         if (health.status !== 200 || !health.data || health.data.service !== "youtube-downloader") {
-          // /health exists but isn't ours (nginx, other app, etc.)
           setServerStatus("bad",
             `Backend mismatch — /health returned HTTP ${health.status}` +
             (health.data ? ` (${health.data.service || "unknown service"})` : " (non-JSON)") +
@@ -355,20 +340,20 @@
           );
           return false;
         }
-
-        // also confirm /api.json works (proves it's the full Flask app)
         const apiRes = await fetch("/api.json");
         const api = await readJsonResponse(apiRes);
         if (api.status !== 200 || !api.data || api.data.service !== "youtube-downloader") {
           setServerStatus("bad",
-            `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving the HTML but not forwarding /api.json.`
+            `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving HTML but not forwarding /api.json.`
           );
           return false;
         }
-
+        const info = api.data;
         setServerStatus("ok",
-          `Backend OK — ${api.data.service} v${api.data.version} ` +
-          `(${api.data.endpoints.length} endpoints, auth=${api.data.auth.type})`
+          `Backend OK — ${info.service} v${info.version} ` +
+          `(${info.endpoints.length} endpoints, auth=${info.auth.type}` +
+          (info.network?.direct_url ? `, direct=${info.network.direct_url}` : "") +
+          `)`
         );
         return true;
       } catch (err) {
@@ -381,7 +366,7 @@
     }
 
     // ============================================================
-    // RENDER /api.json -> HTML
+    // RENDER /api.json -> HTML (richer)
     // ============================================================
     async function renderApiJson() {
       const metaEl = $("apiMeta");
@@ -407,6 +392,8 @@
           badge("status: " + (data.status || "?"), data.status === "ok" ? "green" : "red"),
           badge("auth: " + (data.auth?.type || "?")),
           badge("endpoints: " + (data.endpoints?.length || 0)),
+          badge("python: " + (data.runtime?.python || "?")),
+          badge("port: " + (data.network?.port || "?")),
         ].join("");
 
         const rows = (data.endpoints || []).map(ep => `
@@ -423,6 +410,14 @@
 
         const limits = data.limits || {};
         const limitsRows = Object.entries(limits).map(([k, v]) =>
+          `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+
+        const network = data.network || {};
+        const networkRows = Object.entries(network).map(([k, v]) =>
+          `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+
+        const runtime = data.runtime || {};
+        const runtimeRows = Object.entries(runtime).map(([k, v]) =>
           `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
 
         const examples = data.example || {};
@@ -444,11 +439,31 @@
               <tbody>${rows || "<tr><td colspan='4' class='empty'>no endpoints</td></tr>"}</tbody>
             </table>
           </div>
+
           <div class="api-section"><h3>Formats</h3><div>${formats}</div></div>
           <div class="api-section"><h3>Qualities</h3><div>${qualities}</div></div>
-          <div class="api-section"><h3>Limits</h3><div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div></div>
+
+          <div class="api-section">
+            <h3>Network</h3>
+            <div class="kv">${networkRows || "<div class='empty'>none</div>"}</div>
+          </div>
+
+          <div class="api-section">
+            <h3>Runtime</h3>
+            <div class="kv">${runtimeRows || "<div class='empty'>none</div>"}</div>
+          </div>
+
+          <div class="api-section">
+            <h3>Limits</h3>
+            <div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div>
+          </div>
+
           ${exampleRows}
-          <div class="api-section"><h3>Raw JSON</h3><pre class="code">${esc(JSON.stringify(data, null, 2))}</pre></div>
+
+          <div class="api-section">
+            <h3>Raw JSON</h3>
+            <pre class="code">${esc(JSON.stringify(data, null, 2))}</pre>
+          </div>
         `;
       } catch (err) {
         metaEl.innerHTML = badge("api.json unavailable", "red");
@@ -457,9 +472,6 @@
       }
     }
 
-    // ============================================================
-    // DOWNLOAD
-    // ============================================================
     function setStatus(msg, cls) {
       statusEl.textContent = msg;
       statusEl.className = "status" + (cls ? " " + cls : "");
@@ -489,7 +501,6 @@
       resultEl.classList.remove("show");
       statusEl.innerHTML = '<span class="spinner"></span> Checking backend...';
 
-      // ---- Step 1: detect backend ----
       const backendOk = await detectBackend();
       if (!backendOk) {
         btn.disabled = false;
@@ -509,7 +520,6 @@
         return;
       }
 
-      // ---- Step 2: actual download ----
       statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
 
       try {
@@ -554,4 +564,58 @@
           showDiag({
             url: res.url || "/download",
             method: "POST",
-            s
+            status: res.status,
+            contentType,
+            size: r.raw.length,
+            parseError: r.parseError,
+          });
+          return;
+        }
+
+        if (!r.ok || !r.data.success) {
+          setStatus(`❌ HTTP ${res.status} — ${r.data.error || "Download failed"}`, "error");
+          showDiag({
+            url: res.url || "/download",
+            method: "POST",
+            status: res.status,
+            contentType,
+            size: r.raw.length,
+            parseError: null,
+          });
+          return;
+        }
+
+        const data = r.data;
+        setStatus("✅ Done!", "success");
+        $("thumb").src = data.thumbnail || "";
+        $("title").textContent = data.title || "Unknown title";
+        $("meta").textContent =
+          `${data.uploader || "?"} · ${formatDuration(data.duration_seconds)} · ${formatBytes(data.file.size_bytes)}`;
+        $("dl").href = data.file.download_endpoint;
+        $("dl").setAttribute("download", data.file.name);
+        resultEl.classList.add("show");
+      } catch (err) {
+        setStatus(
+          `❌ Network error: ${err.message}\n\n` +
+          `The request never got a response.\n` +
+          `Check: server running? URL correct? firewall open on port 8080?`,
+          "error"
+        );
+        showDiag({
+          url: "/download",
+          method: "POST",
+          status: "ERR",
+          contentType: "—",
+          size: null,
+          parseError: err.message,
+        });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    renderApiJson();
+    detectBackend();
+  </script>
+</body>
+</html>
