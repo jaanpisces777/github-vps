@@ -1,44 +1,8 @@
-{
-  "service": "youtube-downloader",
-  "version": "1.0.0",
-  "status": "ok",
-  "auth": {
-    "type": "api-key",
-    "header": "X-API-Key",
-    "query_param": "apikey",
-    "required_for": ["/info", "/download", "/file/<name>"],
-    "public": ["/", "/health", "/api.json"]
-  },
-  "endpoints": [
-    {"method": "GET",  "path": "/",              "auth": false, "desc": "HTML frontend"},
-    {"method": "GET",  "path": "/health",        "auth": false, "desc": "Health check"},
-    {"method": "GET",  "path": "/api.json",      "auth": false, "desc": "API info (this endpoint)"},
-    {"method": "POST", "path": "/info",          "auth": true,  "desc": "Video metadata, no download",
-     "body": {"url": "https://www.youtube.com/watch?v=..."}},
-    {"method": "POST", "path": "/download",      "auth": true,  "desc": "Download video/audio",
-     "body": {"url": "...", "format": "mp4 | mp3", "quality": "1080 | 720 | 480 | 360 | best"}},
-    {"method": "GET",  "path": "/file/<name>",   "auth": true,  "desc": "Download produced file"}
-  ],
-  "formats": ["mp4", "mp3"],
-  "qualities": ["1080", "720", "480", "360", "best"],
-  "limits": {
-    "max_files_kept": 50,
-    "download_dir": "/tmp/yt_downloads",
-    "api_key_count": 1
-  },
-  "example": {
-    "info": {
-      "method": "POST",
-      "url": "/info",
-      "headers": {"Content-Type": "application/json", "X-API-Key": "<key>"},
-      "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
-    },
-    "download": {
-      "method": "POST",
-      "url": "/download",
-      "headers": {"Content-Type": "application/json", "X-API-Key": "<key>"},
-      "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-               "format": "mp4", "quality": "720"}
-    }
-  }
+"network": {
+  "port": 8080,
+  "scheme": "http",
+  "host": "192.168.1.5:8080",
+  "local_ip": "192.168.1.5",
+  "direct_url": "http://192.168.1.5:8080",
+  "note": "Use direct_url to reach this Flask app. If you see 404 on /health, a proxy is intercepting — open direct_url instead."
 }
