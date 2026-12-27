@@ -53,7 +53,7 @@ jobs:
           path: tools_report.txt
 
   # ============================================================
-  # JOB 2: YouTube downloader — backend + HTML + tests
+  # JOB 2: YouTube downloader — backend + HTML + API key injection
   # ============================================================
   youtube-downloader:
     runs-on: ubuntu-latest
@@ -246,6 +246,7 @@ jobs:
               .key-status.valid { color: #4ade80; }
               .key-status.invalid { color: #ff6b6b; }
               .key-status.checking { color: #fbbf24; }
+              .key-note { margin-top: 6px; font-size: 11px; color: #6b7085; }
               button.main { width: 100%; margin-top: 22px; padding: 14px;
                 border: none; border-radius: 10px; font-size: 15px; font-weight: 600;
                 cursor: pointer; color: #fff;
@@ -283,11 +284,12 @@ jobs:
 
               <label for="apikey">API Key</label>
               <div class="key-row">
-                <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
-                <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">👁 Show</button>
+                <input id="apikey" type="text" placeholder="sk-yt-..." autocomplete="off" />
+                <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">🙈 Hide</button>
                 <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
               </div>
               <div id="keyStatus" class="key-status"></div>
+              <div class="key-note">Key is pre-filled automatically — edit or replace if needed.</div>
 
               <label for="url">YouTube URL</label>
               <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
@@ -323,18 +325,28 @@ jobs:
             </div>
 
             <script>
+              // ============================================================
+              // API KEY — injected automatically by the CI workflow
+              // ============================================================
+              const HARDCODED_API_KEY = "__API_KEY_PLACEHOLDER__";
+
               const $ = id => document.getElementById(id);
               const statusEl = $("status"), resultEl = $("result");
               const keyInput = $("apikey"), keyStatus = $("keyStatus");
               const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
+              // Pre-fill: prefer injected key, fall back to localStorage
               const savedKey = localStorage.getItem("yt_api_key");
-              if (savedKey) keyInput.value = savedKey;
+              if (HARDCODED_API_KEY && !HARDCODED_API_KEY.includes("__API_KEY_PLACEHOLDER__")) {
+                keyInput.value = HARDCODED_API_KEY;
+              } else if (savedKey) {
+                keyInput.value = savedKey;
+              }
 
               toggleKey.addEventListener("click", () => {
-                const hidden = keyInput.type === "password";
-                keyInput.type = hidden ? "text" : "password";
-                toggleKey.textContent = hidden ? "🙈 Hide" : "👁 Show";
+                const visible = keyInput.type === "text";
+                keyInput.type = visible ? "password" : "text";
+                toggleKey.textContent = visible ? "👁 Show" : "🙈 Hide";
               });
 
               function setKeyStatus(msg, cls) {
@@ -465,6 +477,14 @@ jobs:
           echo "GENERATED_API_KEY=$KEY" >> $GITHUB_ENV
           echo "🔑 Generated API key: $KEY" >> $GITHUB_STEP_SUMMARY
 
+      - name: Inject API key into index.html
+        run: |
+          sed -i "s|__API_KEY_PLACEHOLDER__|${GENERATED_API_KEY}|g" app/templates/index.html
+          echo "=== Verify injection ==="
+          grep -n "HARDCODED_API_KEY" app/templates/index.html
+          echo "=== Key in HTML (first 30 chars) ==="
+          grep -o 'HARDCODED_API_KEY = "[^"]*"' app/templates/index.html | head -1
+
       - name: Smoke test (API + HTML)
         run: |
           export API_KEYS="$GENERATED_API_KEY"
@@ -481,6 +501,9 @@ jobs:
           grep -q 'id="toggleKey"' index.html && echo "✅ show/hide button present" || exit 1
           grep -q 'id="testKey"' index.html && echo "✅ test button present" || exit 1
           grep -q 'id="keyStatus"' index.html && echo "✅ key status element present" || exit 1
+
+          echo "=== API key injected in served HTML? ==="
+          grep -q "$GENERATED_API_KEY" index.html && echo "✅ API key is embedded in served HTML" || exit 1
 
           echo "=== Auth rejected (no key) ==="
           curl -s -o auth_test.txt -w "HTTP %{http_code}\n" \
@@ -603,11 +626,12 @@ jobs:
           echo "📋 Next steps on Oracle Cloud VPS:"
           echo "1. apt install -y python3 python3-venv ffmpeg"
           echo "2. mkdir -p /opt/youtube-downloader/templates && cd /opt/youtube-downloader"
-          echo "3. Save youtube_downloader.py, requirements.txt, templates/index.html"
-          echo "4. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
-          echo "5. echo 'API_KEYS=<your-key>' > .env"
+          echo "3. Download the 'youtube-downloader-app' artifact and extract to /opt/youtube-downloader/"
+          echo "4. cp app/.env .env   # contains API_KEYS"
+          echo "5. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
           echo "6. Run: ./venv/bin/python youtube_downloader.py"
           echo "7. Open firewall: ufw allow 8080/tcp"
-          echo "8. Open browser: http://YOUR_VPS_IP:8080/"
+          echo "8. Open browser: http://YOUR_VPS_IP:8080/  (key already pre-filled)"
           echo ""
           echo "🔑 API key: check the youtube-downloader job summary above"
+          echo "🌐 The served HTML has the key pre-filled via __API_KEY_PLACEHOLDER__ injection"
