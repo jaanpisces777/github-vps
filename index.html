@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Downloader</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      color: #eaeaea;
+    }
+    .card {
+      background: rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 16px;
+      padding: 32px;
+      width: 100%;
+      max-width: 560px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    }
+    h1 { font-size: 24px; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #9aa0b4; margin-bottom: 24px; }
+    label { display: block; font-size: 13px; margin: 14px 0 6px; color: #b8bcd0; }
+    input, select {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(0, 0, 0, 0.35);
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+      transition: border 0.2s;
+    }
+    input:focus, select:focus { border-color: #6c8cff; }
+    .row { display: flex; gap: 12px; }
+    .row > div { flex: 1; }
+    button {
+      width: 100%;
+      margin-top: 22px;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: linear-gradient(90deg, #ff0057, #ff7a00);
+      transition: transform 0.15s, opacity 0.15s;
+    }
+    button:hover { transform: translateY(-1px); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .status {
+      margin-top: 18px;
+      font-size: 13px;
+      min-height: 20px;
+      color: #9aa0b4;
+      word-break: break-word;
+    }
+    .status.error { color: #ff6b6b; }
+    .status.success { color: #4ade80; }
+    .result {
+      margin-top: 20px;
+      padding: 18px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: none;
+    }
+    .result.show { display: block; }
+    .result img { width: 100%; border-radius: 8px; margin-bottom: 12px; }
+    .result .title { font-weight: 600; font-size: 15px; margin-bottom: 6px; }
+    .result .meta { font-size: 12px; color: #9aa0b4; margin-bottom: 14px; }
+    .dl-btn {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: #22c55e;
+      color: #fff;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .dl-btn:hover { background: #16a34a; }
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .keyhint { font-size: 11px; color: #6b7085; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎬 YouTube Downloader</h1>
+    <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
+
+    <label for="apikey">API Key</label>
+    <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
+
+    <label for="url">YouTube URL</label>
+    <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+
+    <div class="row">
+      <div>
+        <label for="format">Format</label>
+        <select id="format">
+          <option value="mp4">MP4 (video)</option>
+          <option value="mp3">MP3 (audio only)</option>
+        </select>
+      </div>
+      <div>
+        <label for="quality">Quality</label>
+        <select id="quality">
+          <option value="1080">1080p</option>
+          <option value="720" selected>720p</option>
+          <option value="480">480p</option>
+          <option value="360">360p</option>
+          <option value="best">Best</option>
+        </select>
+      </div>
+    </div>
+
+    <button id="go">Download</button>
+
+    <div id="status" class="status"></div>
+
+    <div id="result" class="result">
+      <img id="thumb" alt="thumbnail" />
+      <div id="title" class="title"></div>
+      <div id="meta" class="meta"></div>
+      <a id="dl" class="dl-btn" href="#" target="_blank" rel="noopener">⬇ Download file</a>
+    </div>
+
+    <p class="keyhint">Your API key stays in your browser — sent only to this server.</p>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const statusEl = $("status");
+    const resultEl = $("result");
+
+    const savedKey = localStorage.getItem("yt_api_key");
+    if (savedKey) $("apikey").value = savedKey;
+
+    function setStatus(msg, cls) {
+      statusEl.textContent = msg;
+      statusEl.className = "status" + (cls ? " " + cls : "");
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return "?";
+      const units = ["B", "KB", "MB", "GB"];
+      let i = 0;
+      while (bytes >= 1024 && i < units.length - 1) {
+        bytes /= 1024;
+        i++;
+      }
+      return bytes.toFixed(1) + " " + units[i];
+    }
+
+    function formatDuration(sec) {
+      if (!sec) return "";
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}:${s.toString().padStart(2, "0")}`;
+    }
+
+    $("go").addEventListener("click", async () => {
+      const apikey = $("apikey").value.trim();
+      const url = $("url").value.trim();
+      const format = $("format").value;
+      const quality = $("quality").value;
+
+      if (!apikey) { setStatus("Please enter your API key.", "error"); return; }
+      if (!url)    { setStatus("Please enter a YouTube URL.", "error"); return; }
+
+      localStorage.setItem("yt_api_key", apikey);
+
+      const btn = $("go");
+      btn.disabled = true;
+      resultEl.classList.remove("show");
+      statusEl.innerHTML = '<span class="spinner"></span> Downloading... this may take a minute.';
+
+      try {
+        const res = await fetch("/download", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": apikey,
+          },
+          body: JSON.stringify({ url, format, quality }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok || !data.success) {
+          setStatus("❌ " + (data.error || "Download failed"), "error");
+          return;
+        }
+
+        setStatus("✅ Done!", "success");
+        $("thumb").src = data.thumbnail || "";
+        $("title").textContent = data.title || "Unknown title";
+        $("meta").textContent =
+          `${data.uploader || "?"} · ${formatDuration(data.duration_seconds)} · ${formatBytes(data.file.size_bytes)}`;
+        $("dl").href = `${data.file.download_endpoint}?apikey=${encodeURIComponent(apikey)}`;
+        $("dl").setAttribute("download", data.file.name);
+        resultEl.classList.add("show");
+      } catch (err) {
+        setStatus("❌ Network error: " + err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
