@@ -72,7 +72,7 @@ jobs:
 
           cat > app/youtube_downloader.py << 'PYEOF'
           #!/usr/bin/env python3
-          import os, hashlib
+          import os, sys, hashlib, platform, socket, datetime
           from pathlib import Path
           from flask import Flask, request, jsonify, send_file, render_template
           import yt_dlp
@@ -82,7 +82,6 @@ jobs:
           MAX_FILES = int(os.getenv("MAX_FILES", "50"))
           DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-          # Allow both /path and /path/ to work
           app.url_map.strict_slashes = False
 
           def cleanup_old_files():
@@ -95,7 +94,16 @@ jobs:
               return url.startswith(("http://", "https://")) and any(
                   h in url for h in ("youtube.com", "youtu.be", "music.youtube.com"))
 
-          # ---- Every error returns JSON, never an empty body ----
+          def get_local_ip():
+              try:
+                  s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                  s.connect(("8.8.8.8", 80))
+                  ip = s.getsockname()[0]
+                  s.close()
+                  return ip
+              except Exception:
+                  return "unknown"
+
           @app.errorhandler(404)
           def not_found(e):
               return jsonify({
@@ -129,13 +137,22 @@ jobs:
 
           @app.route("/health")
           def health():
-              return jsonify({"status": "ok", "service": "youtube-downloader"})
+              return jsonify({
+                  "status": "ok",
+                  "service": "youtube-downloader",
+                  "timestamp": datetime.datetime.utcnow().isoformat() + "Z"
+              })
 
           @app.route("/api.json")
           def api_json():
+              port = int(os.getenv("PORT", "8080"))
+              host_header = request.host  # e.g. 192.168.1.5:8080
+              scheme = request.scheme     # http / https
+              local_ip = get_local_ip()
+
               return jsonify({
                   "service": "youtube-downloader",
-                  "version": "1.0.3",
+                  "version": "1.1.0",
                   "status": "ok",
                   "auth": {
                       "type": "none",
@@ -156,6 +173,21 @@ jobs:
                   ],
                   "formats": ["mp4", "mp3"],
                   "qualities": ["1080", "720", "480", "360", "best"],
+                  "network": {
+                      "port": port,
+                      "scheme": scheme,
+                      "host": host_header,
+                      "local_ip": local_ip,
+                      "direct_url": f"{scheme}://{host_header}",
+                      "note": "Use direct_url to reach this Flask app. If you see 404 on /health, a proxy is intercepting — open direct_url instead."
+                  },
+                  "runtime": {
+                      "python": platform.python_version(),
+                      "platform": platform.system(),
+                      "yt_dlp": getattr(yt_dlp.version, "__version__", "?"),
+                      "pid": os.getpid(),
+                      "started_utc": datetime.datetime.utcnow().isoformat() + "Z"
+                  },
                   "limits": {
                       "max_files_kept": MAX_FILES,
                       "download_dir": str(DOWNLOAD_DIR)
@@ -360,7 +392,7 @@ jobs:
                 font-size: 10px; font-weight: 700; letter-spacing: 0.5px; }
               .method.GET  { background: rgba(34,197,94,0.25);  color: #86efac; }
               .method.POST { background: rgba(108,140,255,0.25); color: #c7d2fe; }
-              .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px;
+              .kv { display: grid; grid-template-columns: 160px 1fr; gap: 6px 12px;
                 font-size: 12px; margin-top: 8px; }
               .kv .k { color: #9aa0b4; }
               .kv .v { color: #eaeaea; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -474,13 +506,16 @@ jobs:
                   const api = await readJsonResponse(apiRes);
                   if (api.status !== 200 || !api.data || api.data.service !== "youtube-downloader") {
                     setServerStatus("bad",
-                      `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving the HTML but not forwarding /api.json.`
+                      `Backend mismatch — /api.json returned HTTP ${api.status}. The proxy is serving HTML but not forwarding /api.json.`
                     );
                     return false;
                   }
+                  const info = api.data;
                   setServerStatus("ok",
-                    `Backend OK — ${api.data.service} v${api.data.version} ` +
-                    `(${api.data.endpoints.length} endpoints, auth=${api.data.auth.type})`
+                    `Backend OK — ${info.service} v${info.version} ` +
+                    `(${info.endpoints.length} endpoints, auth=${info.auth.type}` +
+                    (info.network?.direct_url ? `, direct=${info.network.direct_url}` : "") +
+                    `)`
                   );
                   return true;
                 } catch (err) {
@@ -512,6 +547,8 @@ jobs:
                     badge("status: " + (data.status || "?"), data.status === "ok" ? "green" : "red"),
                     badge("auth: " + (data.auth?.type || "?")),
                     badge("endpoints: " + (data.endpoints?.length || 0)),
+                    badge("python: " + (data.runtime?.python || "?")),
+                    badge("port: " + (data.network?.port || "?")),
                   ].join("");
                   const rows = (data.endpoints || []).map(ep => `
                     <tr>
@@ -525,6 +562,12 @@ jobs:
                   const qualities = (data.qualities || []).map(q => badge(q)).join(" ") || "<span class='empty'>none</span>";
                   const limits = data.limits || {};
                   const limitsRows = Object.entries(limits).map(([k, v]) =>
+                    `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+                  const network = data.network || {};
+                  const networkRows = Object.entries(network).map(([k, v]) =>
+                    `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+                  const runtime = data.runtime || {};
+                  const runtimeRows = Object.entries(runtime).map(([k, v]) =>
                     `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
                   const examples = data.example || {};
                   const exampleRows = Object.entries(examples).map(([name, ex]) => `
@@ -546,6 +589,8 @@ jobs:
                     </div>
                     <div class="api-section"><h3>Formats</h3><div>${formats}</div></div>
                     <div class="api-section"><h3>Qualities</h3><div>${qualities}</div></div>
+                    <div class="api-section"><h3>Network</h3><div class="kv">${networkRows || "<div class='empty'>none</div>"}</div></div>
+                    <div class="api-section"><h3>Runtime</h3><div class="kv">${runtimeRows || "<div class='empty'>none</div>"}</div></div>
                     <div class="api-section"><h3>Limits</h3><div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div></div>
                     ${exampleRows}
                     <div class="api-section"><h3>Raw JSON</h3><pre class="code">${esc(JSON.stringify(data, null, 2))}</pre></div>
@@ -664,7 +709,7 @@ jobs:
           ./venv/bin/pip install --upgrade pip
           ./venv/bin/pip install -r app/requirements.txt
 
-      - name: Smoke test (open endpoints + 404 returns JSON + slash-tolerant)
+      - name: Smoke test (richer api.json + diagnostics)
         run: |
           ./venv/bin/python app/youtube_downloader.py &
           PID=$!
@@ -674,6 +719,21 @@ jobs:
           echo "=== api.json ==="
           curl -sf http://localhost:8080/api.json | tee api_info.json
           jq '.service, .version, .auth.type, (.endpoints | length)' api_info.json
+          echo "=== New api.json fields ==="
+          jq -e '.network.port == 8080' api_info.json >/dev/null \
+            && echo "✅ network.port present" || (echo "❌ network.port missing"; exit 1)
+          jq -e '.network.direct_url' api_info.json >/dev/null \
+            && echo "✅ network.direct_url present" || (echo "❌ network.direct_url missing"; exit 1)
+          jq -e '.runtime.python' api_info.json >/dev/null \
+            && echo "✅ runtime.python present" || (echo "❌ runtime.python missing"; exit 1)
+          jq -e '.runtime.yt_dlp' api_info.json >/dev/null \
+            && echo "✅ runtime.yt_dlp present" || (echo "❌ runtime.yt_dlp missing"; exit 1)
+          jq -e '.runtime.platform' api_info.json >/dev/null \
+            && echo "✅ runtime.platform present" || (echo "❌ runtime.platform missing"; exit 1)
+          echo "=== Network section ==="
+          jq '.network' api_info.json
+          echo "=== Runtime section ==="
+          jq '.runtime' api_info.json
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
           grep -q "YouTube Downloader" index.html && echo "✅ title present"
@@ -681,13 +741,15 @@ jobs:
           grep -q 'detectBackend' index.html && echo "✅ backend detection function"
           grep -q 'readJsonResponse' index.html && echo "✅ robust JSON reader"
           grep -q 'id="diag"' index.html && echo "✅ diagnostic panel"
+          grep -q 'data.network?.direct_url' index.html && echo "✅ renders network.direct_url"
+          grep -q 'runtimeRows' index.html && echo "✅ renders runtime section"
+          grep -q 'networkRows' index.html && echo "✅ renders network section"
           grep -q 'id="apikey"' index.html && (echo "❌ apikey field still present"; exit 1) || echo "✅ no apikey field"
-          echo "=== 404 returns JSON (NOT empty) ==="
-          curl -s -o /tmp/404.json -w "status=%{http_code} size=%{size_download}\n" \
-            http://localhost:8080/does-not-exist
+          echo "=== 404 returns JSON ==="
+          curl -s -o /tmp/404.json -w "status=%{http_code} size=%{size_download}\n" http://localhost:8080/does-not-exist
           cat /tmp/404.json; echo
           jq -e '.success == false and .error == "Not found"' /tmp/404.json >/dev/null \
-            && echo "✅ 404 returns structured JSON" || (echo "❌ 404 did not return expected JSON"; exit 1)
+            && echo "✅ 404 structured JSON" || (echo "❌ 404 broken"; exit 1)
           echo "=== Trailing slash tolerance ==="
           curl -sf http://localhost:8080/health/ | jq -e '.status == "ok"' >/dev/null \
             && echo "✅ /health/ works" || (echo "❌ /health/ failed"; exit 1)
@@ -736,7 +798,7 @@ jobs:
 
           ## YouTube Downloader (open API, no key)
           - Web UI:   `GET /`           — HTML + live /api.json rendering
-          - JSON API: `GET /api.json`   — full API spec
+          - JSON API: `GET /api.json`   — full API spec (network, runtime, limits, examples)
           - Health:   `GET /health`
           - Info:     `POST /info`      — metadata, no download
           - Download: `POST /download`  — download mp4/mp3
@@ -775,4 +837,4 @@ jobs:
           echo "7. Open browser: http://YOUR_VPS_IP:8080/"
           echo ""
           echo "⚠️ IMPORTANT: open http://YOUR_VPS_IP:8080/ (port 8080), NOT :80."
-          echo "   If you see 404 for /health, a different server (nginx) is on port 80."
+          echo "   /api.json now includes network.direct_url showing the exact URL to use."
