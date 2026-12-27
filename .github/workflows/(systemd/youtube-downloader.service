@@ -1,0 +1,15 @@
+[Unit]
+Description=YouTube Video Downloader API
+After=network.target
+
+[Service]
+Type=simple
+User=ytdl
+WorkingDirectory=/opt/youtube-downloader
+EnvironmentFile=/opt/youtube-downloader/.env
+ExecStart=/opt/youtube-downloader/venv/bin/python youtube_downloader.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
