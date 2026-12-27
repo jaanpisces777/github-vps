@@ -43,7 +43,29 @@
     input:focus, select:focus { border-color: #6c8cff; }
     .row { display: flex; gap: 12px; }
     .row > div { flex: 1; }
-    button {
+    .key-row { display: flex; gap: 8px; align-items: stretch; }
+    .key-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .key-btn {
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #eaeaea;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+    .key-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .key-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .key-btn.test { background: rgba(108, 140, 255, 0.25); border-color: rgba(108, 140, 255, 0.5); }
+    .key-btn.test:hover { background: rgba(108, 140, 255, 0.4); }
+    .key-status { margin-top: 8px; font-size: 12px; min-height: 18px; color: #9aa0b4; }
+    .key-status.valid { color: #4ade80; }
+    .key-status.invalid { color: #ff6b6b; }
+    .key-status.checking { color: #fbbf24; }
+    button.main {
       width: 100%;
       margin-top: 22px;
       padding: 14px;
@@ -56,8 +78,8 @@
       background: linear-gradient(90deg, #ff0057, #ff7a00);
       transition: transform 0.15s, opacity 0.15s;
     }
-    button:hover { transform: translateY(-1px); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    button.main:hover { transform: translateY(-1px); }
+    button.main:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
     .status {
       margin-top: 18px;
       font-size: 13px;
@@ -111,7 +133,12 @@
     <p class="sub">Paste a YouTube URL and download as MP4 or MP3.</p>
 
     <label for="apikey">API Key</label>
-    <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
+    <div class="key-row">
+      <input id="apikey" type="password" placeholder="sk-yt-..." autocomplete="off" />
+      <button type="button" class="key-btn" id="toggleKey" title="Show / hide API key">👁 Show</button>
+      <button type="button" class="key-btn test" id="testKey" title="Verify API key against server">Test</button>
+    </div>
+    <div id="keyStatus" class="key-status"></div>
 
     <label for="url">YouTube URL</label>
     <input id="url" type="text" placeholder="https://www.youtube.com/watch?v=..." />
@@ -136,7 +163,7 @@
       </div>
     </div>
 
-    <button id="go">Download</button>
+    <button class="main" id="go">Download</button>
 
     <div id="status" class="status"></div>
 
@@ -152,37 +179,87 @@
 
   <script>
     const $ = id => document.getElementById(id);
-    const statusEl = $("status");
-    const resultEl = $("result");
+    const statusEl = $("status"), resultEl = $("result");
+    const keyInput = $("apikey"), keyStatus = $("keyStatus");
+    const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
     const savedKey = localStorage.getItem("yt_api_key");
-    if (savedKey) $("apikey").value = savedKey;
+    if (savedKey) keyInput.value = savedKey;
+
+    toggleKey.addEventListener("click", () => {
+      const hidden = keyInput.type === "password";
+      keyInput.type = hidden ? "text" : "password";
+      toggleKey.textContent = hidden ? "🙈 Hide" : "👁 Show";
+    });
+
+    function setKeyStatus(msg, cls) {
+      keyStatus.textContent = msg;
+      keyStatus.className = "key-status" + (cls ? " " + cls : "");
+    }
+
+    async function testApiKey() {
+      const key = keyInput.value.trim();
+      if (!key) { setKeyStatus("⚠ Enter an API key first.", "invalid"); return false; }
+      testKeyBtn.disabled = true;
+      setKeyStatus("⏳ Checking API key...", "checking");
+      try {
+        const health = await fetch("/health");
+        if (!health.ok) {
+          setKeyStatus("❌ Server unreachable (/health failed).", "invalid");
+          return false;
+        }
+        const res = await fetch("/info", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-API-Key": key },
+          body: JSON.stringify({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }),
+        });
+        if (res.status === 401) {
+          setKeyStatus("❌ Invalid API key (401). Check it and try again.", "invalid");
+          return false;
+        }
+        if (res.status === 422) {
+          setKeyStatus("✅ API key accepted (YouTube probe blocked).", "valid");
+          localStorage.setItem("yt_api_key", key);
+          return true;
+        }
+        if (!res.ok) {
+          setKeyStatus("❌ Server error " + res.status + ".", "invalid");
+          return false;
+        }
+        const data = await res.json();
+        if (data.success) {
+          setKeyStatus("✅ API key valid — " + (data.title || "metadata OK"), "valid");
+          localStorage.setItem("yt_api_key", key);
+          return true;
+        }
+        setKeyStatus("❌ " + (data.error || "Key rejected"), "invalid");
+        return false;
+      } catch (err) {
+        setKeyStatus("❌ Network error: " + err.message, "invalid");
+        return false;
+      } finally { testKeyBtn.disabled = false; }
+    }
+
+    testKeyBtn.addEventListener("click", testApiKey);
 
     function setStatus(msg, cls) {
       statusEl.textContent = msg;
       statusEl.className = "status" + (cls ? " " + cls : "");
     }
-
     function formatBytes(bytes) {
       if (!bytes) return "?";
-      const units = ["B", "KB", "MB", "GB"];
-      let i = 0;
-      while (bytes >= 1024 && i < units.length - 1) {
-        bytes /= 1024;
-        i++;
-      }
+      const units = ["B", "KB", "MB", "GB"]; let i = 0;
+      while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
       return bytes.toFixed(1) + " " + units[i];
     }
-
     function formatDuration(sec) {
       if (!sec) return "";
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
+      const m = Math.floor(sec / 60), s = sec % 60;
       return `${m}:${s.toString().padStart(2, "0")}`;
     }
 
     $("go").addEventListener("click", async () => {
-      const apikey = $("apikey").value.trim();
+      const apikey = keyInput.value.trim();
       const url = $("url").value.trim();
       const format = $("format").value;
       const quality = $("quality").value;
@@ -192,6 +269,11 @@
 
       localStorage.setItem("yt_api_key", apikey);
 
+      if (!keyStatus.classList.contains("valid")) {
+        const ok = await testApiKey();
+        if (!ok) { setStatus("Download aborted — fix the API key first.", "error"); return; }
+      }
+
       const btn = $("go");
       btn.disabled = true;
       resultEl.classList.remove("show");
@@ -200,20 +282,14 @@
       try {
         const res = await fetch("/download", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-API-Key": apikey,
-          },
+          headers: { "Content-Type": "application/json", "X-API-Key": apikey },
           body: JSON.stringify({ url, format, quality }),
         });
-
         const data = await res.json();
-
         if (!res.ok || !data.success) {
           setStatus("❌ " + (data.error || "Download failed"), "error");
           return;
         }
-
         setStatus("✅ Done!", "success");
         $("thumb").src = data.thumbnail || "";
         $("title").textContent = data.title || "Unknown title";
@@ -224,9 +300,7 @@
         resultEl.classList.add("show");
       } catch (err) {
         setStatus("❌ Network error: " + err.message, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      } finally { btn.disabled = false; }
     });
   </script>
 </body>
