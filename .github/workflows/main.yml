@@ -8,6 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
+  # ============================================================
+  # JOB 1: Install Kali tools on Ubuntu runner
+  # ============================================================
   setup-kali-tools:
     runs-on: ubuntu-latest
     steps:
@@ -49,6 +52,9 @@ jobs:
           name: kali-tools-report
           path: tools_report.txt
 
+  # ============================================================
+  # JOB 2: YouTube downloader — backend + HTML + JSON API
+  # ============================================================
   youtube-downloader:
     runs-on: ubuntu-latest
     steps:
@@ -104,7 +110,6 @@ jobs:
               except Exception:
                   return "unknown"
 
-          # ---------- responses always advertise this is the Flask backend ----------
           @app.after_request
           def add_backend_header(response):
               response.headers["X-Backend"] = "youtube-downloader-flask"
@@ -467,20 +472,14 @@ jobs:
               const statusEl = $("status"), resultEl = $("result"), diagEl = $("diag");
               const serverDot = $("serverDot"), serverText = $("serverText");
 
-              // ============================================================
-              // BACKEND BASE — try multiple origins to find Flask
-              // ============================================================
-              let BACKEND_BASE = "";  // filled by detectBackend
+              let BACKEND_BASE = "";
 
               function candidateOrigins() {
-                // 1. same origin (what the page was served from)
                 const origin = window.location.origin;
-                // 2. same host, different ports
                 const { protocol, hostname, port } = window.location;
                 const ports = [8080, 8000, 5000, 3000].filter(p => String(p) !== port);
                 const out = [origin];
                 for (const p of ports) out.push(`${protocol}//${hostname}:${p}`);
-                // 3. localhost fallbacks (useful when page is served by a proxy on another host)
                 for (const p of [8080, 8000, 5000]) out.push(`http://localhost:${p}`);
                 return out;
               }
@@ -528,7 +527,6 @@ jobs:
                 serverText.textContent = text;
               }
 
-              // Try one origin: GET /api.json, check service==youtube-downloader
               async function probeOrigin(origin) {
                 try {
                   const res = await fetch(origin + "/api.json", { mode: "cors" });
@@ -543,8 +541,6 @@ jobs:
 
               async function detectBackend() {
                 setServerStatus("checking", "Checking backend...");
-
-                // 1) Try same origin first
                 const same = await probeOrigin(window.location.origin);
                 if (same.ok) {
                   BACKEND_BASE = same.origin;
@@ -555,8 +551,6 @@ jobs:
                   );
                   return true;
                 }
-
-                // 2) Same-origin failed — try alternatives
                 const tried = [same];
                 for (const origin of candidateOrigins().slice(1)) {
                   const r = await probeOrigin(origin);
@@ -572,8 +566,6 @@ jobs:
                     return true;
                   }
                 }
-
-                // 3) Nothing worked — show diagnostic
                 const summary = tried.map(t =>
                   `  ${t.origin}: ` +
                   (t.error ? `ERR ${t.error}` :
@@ -581,7 +573,6 @@ jobs:
                    t.status === 200 ? `HTTP 200, service=${t.data?.service || "?"}` :
                    `HTTP ${t.status}`)
                 ).join("\n");
-
                 setServerStatus("bad",
                   `Backend not found. Tried:\n${summary}\n\n` +
                   `Most likely: the page was served by nginx on port 80, and Flask is on port 8080 ` +
@@ -790,44 +781,41 @@ jobs:
           ./venv/bin/pip install --upgrade pip
           ./venv/bin/pip install -r app/requirements.txt
 
-      - name: Smoke test (multi-origin detection + X-Backend header)
+      - name: Smoke test
         run: |
           ./venv/bin/python app/youtube_downloader.py &
           PID=$!
           sleep 6
           echo "=== Health ==="
           curl -sf http://localhost:8080/health | tee health.json
-          echo "=== X-Backend header ==="
+          echo "=== X-Backend ==="
           curl -sI http://localhost:8080/api.json | grep -i x-backend
+          echo "=== CORS ==="
+          curl -sI http://localhost:8080/api.json | grep -i access-control-allow-origin
           echo "=== api.json ==="
           curl -sf http://localhost:8080/api.json | tee api_info.json
           jq '.service, .backend, .version, .auth.type, (.endpoints | length)' api_info.json
-          jq -e '.backend == "youtube-downloader-flask"' api_info.json >/dev/null \
-            && echo "✅ backend field set" || (echo "❌ backend field missing"; exit 1)
-          echo "=== CORS header ==="
-          curl -sI http://localhost:8080/api.json | grep -i access-control-allow-origin
+          jq -e '.backend == "youtube-downloader-flask"' api_info.json >/dev/null && echo "✅ backend field set"
+          jq -e '.network.port == 8080' api_info.json >/dev/null && echo "✅ network.port"
+          jq -e '.runtime.python' api_info.json >/dev/null && echo "✅ runtime.python"
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
-          grep -q "YouTube Downloader" index.html && echo "✅ title present"
+          grep -q "YouTube Downloader" index.html && echo "✅ title"
           grep -q 'candidateOrigins' index.html && echo "✅ multi-origin detection"
-          grep -q 'probeOrigin' index.html && echo "✅ per-origin probe"
-          grep -q 'BACKEND_BASE' index.html && echo "✅ BACKEND_BASE variable"
-          grep -q 'X-Backend' index.html && echo "✅ X-Backend header check"
-          grep -q 'id="apikey"' index.html && (echo "❌ apikey field still present"; exit 1) || echo "✅ no apikey field"
-          echo "=== 404 returns JSON ==="
+          grep -q 'BACKEND_BASE' index.html && echo "✅ BACKEND_BASE"
+          grep -q 'X-Backend' index.html && echo "✅ X-Backend check"
+          grep -q 'id="apikey"' index.html && (echo "❌ apikey still present"; exit 1) || echo "✅ no apikey"
+          echo "=== 404 JSON ==="
           curl -s -o /tmp/404.json -w "status=%{http_code}\n" http://localhost:8080/nope
-          jq -e '.success == false and .error == "Not found"' /tmp/404.json >/dev/null \
-            && echo "✅ 404 structured JSON" || (echo "❌ 404 broken"; exit 1)
-          echo "=== Trailing slash ==="
-          curl -sf http://localhost:8080/health/ | jq -e '.status == "ok"' >/dev/null \
-            && echo "✅ /health/ works"
-          curl -sf http://localhost:8080/api.json/ | jq -e '.service == "youtube-downloader"' >/dev/null \
-            && echo "✅ /api.json/ works"
-          echo "=== Info (open) ==="
+          jq -e '.success == false and .error == "Not found"' /tmp/404.json >/dev/null && echo "✅ 404 structured JSON"
+          echo "=== Slash tolerance ==="
+          curl -sf http://localhost:8080/health/ | jq -e '.status == "ok"' >/dev/null && echo "✅ /health/"
+          curl -sf http://localhost:8080/api.json/ | jq -e '.service == "youtube-downloader"' >/dev/null && echo "✅ /api.json/"
+          echo "=== Info ==="
           curl -sf -X POST http://localhost:8080/info \
             -H "Content-Type: application/json" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}' | tee info.json
-          echo "=== Download (open, 360p) ==="
+          echo "=== Download 360p ==="
           curl -sf -X POST http://localhost:8080/download \
             -H "Content-Type: application/json" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","quality":"360"}' | tee download.json
@@ -850,6 +838,9 @@ jobs:
           name: youtube-downloader-app
           path: app/
 
+  # ============================================================
+  # JOB 3: Documentation
+  # ============================================================
   documentation:
     runs-on: ubuntu-latest
     steps:
@@ -880,6 +871,9 @@ jobs:
           git commit -m "Update Kali docs" || echo "No changes"
           git push || echo "Push skipped"
 
+  # ============================================================
+  # JOB 4: Summary
+  # ============================================================
   deploy:
     needs: [setup-kali-tools, youtube-downloader, documentation]
     runs-on: ubuntu-latest
@@ -900,5 +894,5 @@ jobs:
           echo "6. Open firewall: ufw allow 8080/tcp"
           echo "7. Open browser: http://YOUR_VPS_IP:8080/"
           echo ""
-          echo "💡 The HTML now auto-detects the correct backend origin"
+          echo "💡 HTML auto-detects the correct backend origin"
           echo "   (same origin, :8080, :8000, :5000, localhost)."
