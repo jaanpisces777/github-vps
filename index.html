@@ -68,6 +68,7 @@
       min-height: 20px;
       color: #9aa0b4;
       word-break: break-word;
+      white-space: pre-wrap;
     }
     .status.error { color: #ff6b6b; }
     .status.success { color: #4ade80; }
@@ -244,6 +245,18 @@
       return `<span class="badge ${cls || ""}">${esc(text)}</span>`;
     }
 
+    // Safely parse a response: never crash on empty/non-JSON bodies.
+    // Returns { ok, status, data, raw, parseError }
+    async function readJsonResponse(res) {
+      const raw = await res.text();
+      let data = null, parseError = null;
+      if (raw) {
+        try { data = JSON.parse(raw); }
+        catch (e) { parseError = e.message; }
+      }
+      return { ok: res.ok, status: res.status, data, raw, parseError };
+    }
+
     // ============================================================
     // RENDER /api.json -> HTML
     // ============================================================
@@ -252,9 +265,16 @@
       const bodyEl = $("apiBody");
       try {
         const res = await fetch("/api.json");
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
+        const r = await readJsonResponse(res);
 
+        if (!r.data) {
+          metaEl.innerHTML = badge("api.json unavailable", "red");
+          bodyEl.className = "api-loading";
+          bodyEl.innerHTML = `❌ HTTP ${r.status} — ${r.parseError || "empty response"}`;
+          return;
+        }
+
+        const data = r.data;
         metaEl.innerHTML = [
           badge("service: " + (data.service || "?")),
           badge("version: " + (data.version || "?"), "green"),
@@ -298,7 +318,6 @@
               <tbody>${rows || "<tr><td colspan='4' class='empty'>no endpoints</td></tr>"}</tbody>
             </table>
           </div>
-
           <div class="api-section"><h3>Formats</h3><div>${formats}</div></div>
           <div class="api-section"><h3>Qualities</h3><div>${qualities}</div></div>
           <div class="api-section"><h3>Limits</h3><div class="kv">${limitsRows || "<div class='empty'>none</div>"}</div></div>
@@ -308,7 +327,7 @@
       } catch (err) {
         metaEl.innerHTML = badge("api.json unavailable", "red");
         bodyEl.className = "api-loading";
-        bodyEl.innerHTML = "❌ Failed to load /api.json: " + esc(err.message);
+        bodyEl.innerHTML = "❌ Network error: " + esc(err.message);
       }
     }
 
@@ -349,11 +368,40 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url, format, quality }),
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          setStatus("❌ " + (data.error || "Download failed"), "error");
+
+        const r = await readJsonResponse(res);
+
+        // 1) empty body (server crashed / gateway timeout)
+        if (!r.raw) {
+          setStatus(
+            `❌ HTTP ${r.status} — empty response from server.\n` +
+            `Possible causes: server crashed, request timed out, or proxy timeout.\n` +
+            `Check the server logs (journalctl -u youtube-downloader -n 50).`,
+            "error"
+          );
           return;
         }
+
+        // 2) non-JSON body (HTML error page, nginx 502, Flask traceback)
+        if (!r.data) {
+          const preview = r.raw.slice(0, 300).replace(/\s+/g, " ");
+          setStatus(
+            `❌ HTTP ${r.status} — non-JSON response.\n` +
+            `Parse error: ${r.parseError}\n` +
+            `Body preview: ${preview}`,
+            "error"
+          );
+          return;
+        }
+
+        // 3) JSON but error status or success=false
+        if (!r.ok || !r.data.success) {
+          setStatus(`❌ HTTP ${r.status} — ${r.data.error || "Download failed"}`, "error");
+          return;
+        }
+
+        // 4) success
+        const data = r.data;
         setStatus("✅ Done!", "success");
         $("thumb").src = data.thumbnail || "";
         $("title").textContent = data.title || "Unknown title";
@@ -363,8 +411,16 @@
         $("dl").setAttribute("download", data.file.name);
         resultEl.classList.add("show");
       } catch (err) {
-        setStatus("❌ Network error: " + err.message, "error");
-      } finally { btn.disabled = false; }
+        // fetch() itself failed (network down, CORS, DNS, etc.)
+        setStatus(
+          `❌ Network error: ${err.message}\n` +
+          `The request never reached the server, or the connection was cut.\n` +
+          `Check: server running? URL correct? firewall open?`,
+          "error"
+        );
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     // ---------- boot ----------
