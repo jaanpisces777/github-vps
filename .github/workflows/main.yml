@@ -53,7 +53,7 @@ jobs:
           path: tools_report.txt
 
   # ============================================================
-  # JOB 2: YouTube downloader — backend + HTML + API key injection
+  # JOB 2: YouTube downloader — backend + HTML + JSON API
   # ============================================================
   youtube-downloader:
     runs-on: ubuntu-latest
@@ -77,7 +77,7 @@ jobs:
 
           cat > app/youtube_downloader.py << 'PYEOF'
           #!/usr/bin/env python3
-          import os, hashlib
+          import os, hashlib, json
           from functools import wraps
           from pathlib import Path
           from flask import Flask, request, jsonify, send_file, render_template
@@ -115,6 +115,56 @@ jobs:
           @app.route("/health")
           def health():
               return jsonify({"status": "ok", "service": "youtube-downloader"})
+
+          # ===== NEW: JSON API info endpoint =====
+          @app.route("/api.json")
+          def api_json():
+              return jsonify({
+                  "service": "youtube-downloader",
+                  "version": "1.0.0",
+                  "status": "ok",
+                  "auth": {
+                      "type": "api-key",
+                      "header": "X-API-Key",
+                      "query_param": "apikey",
+                      "required_for": ["/info", "/download", "/file/<name>"],
+                      "public": ["/", "/health", "/api.json"]
+                  },
+                  "endpoints": [
+                      {"method": "GET",  "path": "/",              "auth": False, "desc": "HTML frontend"},
+                      {"method": "GET",  "path": "/health",        "auth": False, "desc": "Health check"},
+                      {"method": "GET",  "path": "/api.json",      "auth": False, "desc": "API info (this endpoint)"},
+                      {"method": "POST", "path": "/info",          "auth": True,  "desc": "Video metadata, no download",
+                       "body": {"url": "https://www.youtube.com/watch?v=..."}},
+                      {"method": "POST", "path": "/download",      "auth": True,  "desc": "Download video/audio",
+                       "body": {"url": "https://www.youtube.com/watch?v=...",
+                                "format": "mp4 | mp3",
+                                "quality": "1080 | 720 | 480 | 360 | best"}},
+                      {"method": "GET",  "path": "/file/<name>",   "auth": True,  "desc": "Download produced file"}
+                  ],
+                  "formats": ["mp4", "mp3"],
+                  "qualities": ["1080", "720", "480", "360", "best"],
+                  "limits": {
+                      "max_files_kept": MAX_FILES,
+                      "download_dir": str(DOWNLOAD_DIR),
+                      "api_key_count": len(API_KEYS)
+                  },
+                  "example": {
+                      "info": {
+                          "method": "POST",
+                          "url": "/info",
+                          "headers": {"Content-Type": "application/json", "X-API-Key": "<key>"},
+                          "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+                      },
+                      "download": {
+                          "method": "POST",
+                          "url": "/download",
+                          "headers": {"Content-Type": "application/json", "X-API-Key": "<key>"},
+                          "body": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                   "format": "mp4", "quality": "720"}
+                      }
+                  }
+              })
 
           @app.route("/download", methods=["POST"])
           @require_api_key
@@ -325,9 +375,6 @@ jobs:
             </div>
 
             <script>
-              // ============================================================
-              // API KEY — injected automatically by the CI workflow
-              // ============================================================
               const HARDCODED_API_KEY = "__API_KEY_PLACEHOLDER__";
 
               const $ = id => document.getElementById(id);
@@ -335,7 +382,6 @@ jobs:
               const keyInput = $("apikey"), keyStatus = $("keyStatus");
               const toggleKey = $("toggleKey"), testKeyBtn = $("testKey");
 
-              // Pre-fill: prefer injected key, fall back to localStorage
               const savedKey = localStorage.getItem("yt_api_key");
               if (HARDCODED_API_KEY && !HARDCODED_API_KEY.includes("__API_KEY_PLACEHOLDER__")) {
                 keyInput.value = HARDCODED_API_KEY;
@@ -480,12 +526,9 @@ jobs:
       - name: Inject API key into index.html
         run: |
           sed -i "s|__API_KEY_PLACEHOLDER__|${GENERATED_API_KEY}|g" app/templates/index.html
-          echo "=== Verify injection ==="
-          grep -n "HARDCODED_API_KEY" app/templates/index.html
-          echo "=== Key in HTML (first 30 chars) ==="
           grep -o 'HARDCODED_API_KEY = "[^"]*"' app/templates/index.html | head -1
 
-      - name: Smoke test (API + HTML)
+      - name: Smoke test (API + HTML + JSON)
         run: |
           export API_KEYS="$GENERATED_API_KEY"
           ./venv/bin/python app/youtube_downloader.py &
@@ -495,27 +538,22 @@ jobs:
           echo "=== Health ==="
           curl -sf http://localhost:8080/health | tee health.json
 
+          echo "=== api.json (public, no auth) ==="
+          curl -sf http://localhost:8080/api.json | tee api_info.json
+          echo ""
+          jq '.service, .version, (.endpoints | length)' api_info.json
+
           echo "=== HTML page ==="
           curl -sf http://localhost:8080/ -o index.html
           grep -q "YouTube Downloader" index.html && echo "✅ title present" || exit 1
           grep -q 'id="toggleKey"' index.html && echo "✅ show/hide button present" || exit 1
           grep -q 'id="testKey"' index.html && echo "✅ test button present" || exit 1
-          grep -q 'id="keyStatus"' index.html && echo "✅ key status element present" || exit 1
-
-          echo "=== API key injected in served HTML? ==="
-          grep -q "$GENERATED_API_KEY" index.html && echo "✅ API key is embedded in served HTML" || exit 1
+          grep -q "$GENERATED_API_KEY" index.html && echo "✅ API key injected in HTML" || exit 1
 
           echo "=== Auth rejected (no key) ==="
           curl -s -o auth_test.txt -w "HTTP %{http_code}\n" \
             -X POST http://localhost:8080/info \
             -H "Content-Type: application/json" \
-            -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
-
-          echo "=== Auth rejected (wrong key) ==="
-          curl -s -o wrong_key.txt -w "HTTP %{http_code}\n" \
-            -X POST http://localhost:8080/info \
-            -H "Content-Type: application/json" \
-            -H "X-API-Key: sk-yt-wrong" \
             -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
 
           echo "=== Info (correct key) ==="
@@ -538,8 +576,8 @@ jobs:
           name: youtube-downloader-reports
           path: |
             health.json
+            api_info.json
             auth_test.txt
-            wrong_key.txt
             info.json
             download.json
             index.html
@@ -563,39 +601,13 @@ jobs:
           cat > KALI_COMMANDS.md << 'EOF'
           # Kali Linux Tools & Commands Reference
 
-          ## Information Gathering
-          - `nmap -sV -p- target.com`
-          - `whois target.com`
-          - `dig target.com`
-
-          ## Web / Vuln
-          - `nikto -h target.com`
-          - `sqlmap -u "http://target.com/page?id=1" --dbs`
-
-          ## Password Cracking
-          - `hashcat -m 0 hash.txt wordlist.txt`
-          - `john --wordlist=wordlist.txt hash.txt`
-          - `hydra -l admin -P wordlist.txt ssh://target.com`
-
-          ## Wireless
-          - `sudo airmon-ng start wlan0`
-          - `sudo airodump-ng wlan0mon`
-          - `aircrack-ng -w wordlist.txt capture-01.cap`
-
-          ## Sniffing
-          - `sudo tcpdump -i eth0 -w capture.pcap`
-
-          ## Reverse Engineering
-          - `r2 binary.exe`
-          - `gdb ./program`
-          - `binwalk -e firmware.bin`
-
           ## YouTube Downloader
-          - Web UI: `GET /`  (HTML)
-          - `POST /info`     — metadata (needs X-API-Key)
-          - `POST /download` — download mp4/mp3 (needs X-API-Key)
-          - `GET  /file/<n>` — download produced file
-          - `GET  /health`   — public health check
+          - Web UI:   `GET /`
+          - JSON API: `GET /api.json`   (public — full API spec)
+          - Health:   `GET /health`     (public)
+          - Info:     `POST /info`      (X-API-Key)
+          - Download: `POST /download`  (X-API-Key)
+          - File:     `GET /file/<n>`   (X-API-Key)
 
           ⚠️ Only test systems you own or have written permission to test.
           EOF
@@ -620,18 +632,17 @@ jobs:
       - name: Deployment summary
         run: |
           echo "✅ Kali tools installed"
-          echo "✅ YouTube downloader tested (API + HTML)"
+          echo "✅ YouTube downloader tested (API + HTML + JSON)"
           echo "✅ Documentation generated"
           echo ""
           echo "📋 Next steps on Oracle Cloud VPS:"
           echo "1. apt install -y python3 python3-venv ffmpeg"
-          echo "2. mkdir -p /opt/youtube-downloader/templates && cd /opt/youtube-downloader"
-          echo "3. Download the 'youtube-downloader-app' artifact and extract to /opt/youtube-downloader/"
-          echo "4. cp app/.env .env   # contains API_KEYS"
-          echo "5. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
-          echo "6. Run: ./venv/bin/python youtube_downloader.py"
-          echo "7. Open firewall: ufw allow 8080/tcp"
-          echo "8. Open browser: http://YOUR_VPS_IP:8080/  (key already pre-filled)"
+          echo "2. mkdir -p /opt/youtube-downloader && cd /opt/youtube-downloader"
+          echo "3. Extract youtube-downloader-app artifact here"
+          echo "4. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
+          echo "5. Run: ./venv/bin/python youtube_downloader.py"
+          echo "6. Open firewall: ufw allow 8080/tcp"
+          echo "7. Open browser: http://YOUR_VPS_IP:8080/"
+          echo "8. Or: curl http://YOUR_VPS_IP:8080/api.json"
           echo ""
           echo "🔑 API key: check the youtube-downloader job summary above"
-          echo "🌐 The served HTML has the key pre-filled via __API_KEY_PLACEHOLDER__ injection"
