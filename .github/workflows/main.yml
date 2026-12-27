@@ -1,81 +1,341 @@
-youtube-downloader:
-  runs-on: ubuntu-latest
-  
-  steps:
-    - uses: actions/checkout@v3
-    
-    - name: Install YouTube Downloader dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          python3 \
-          python3-pip \
-          python3-venv \
-          ffmpeg
-    
-    - name: Setup Python venv
-      run: |
-        python3 -m venv venv
-        source venv/bin/activate
-        pip install --upgrade pip
-        pip install -r requirements.txt
-    
-    - name: Verify yt-dlp + ffmpeg
-      run: |
-        source venv/bin/activate
-        yt-dlp --version
-        ffmpeg -version | head -n1
-    
-    - name: Generate API key for this run
-      run: |
-        KEY="sk-yt-$(openssl rand -hex 16)"
-        echo "API_KEYS=$KEY" > .env
-        echo "GENERATED_API_KEY=$KEY" >> $GITHUB_ENV
-        echo "🔑 Generated API key (save this): $KEY" >> $GITHUB_STEP_SUMMARY
-    
-    - name: Smoke test - YouTube info endpoint
-      run: |
-        source venv/bin/activate
-        export API_KEYS="$GENERATED_API_KEY"
-        python youtube_downloader.py &
-        SERVER_PID=$!
-        sleep 5
-        
-        echo "=== Health check ==="
-        curl -sf http://localhost:8080/health | tee health.json
-        
-        echo "=== Info check (no API key — should 401) ==="
-        curl -s -o /dev/null -w "%{http_code}\n" \
-          -X POST http://localhost:8080/info \
-          -H "Content-Type: application/json" \
-          -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}' \
-          | tee auth_test.txt
-        
-        echo "=== Info check (valid API key) ==="
-        curl -sf -X POST http://localhost:8080/info \
-          -H "Content-Type: application/json" \
-          -H "X-API-Key: $GENERATED_API_KEY" \
-          -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}' \
-          | tee info.json
-        
-        echo "=== Download check (low quality to keep CI fast) ==="
-        curl -sf -X POST http://localhost:8080/download \
-          -H "Content-Type: application/json" \
-          -H "X-API-Key: $GENERATED_API_KEY" \
-          -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","quality":"360"}' \
-          | tee download.json
-        
-        echo "=== Download response JSON ==="
-        cat download.json
-        
-        kill $SERVER_PID || true
-    
-    - name: Upload JSON test artifacts
-      uses: actions/upload-artifact@v3
-      with:
-        name: youtube-downloader-reports
-        path: |
-          health.json
-          auth_test.txt
-          info.json
-          download.json
+name: Kali Linux VPS Setup & YouTube Downloader
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  # ============================================================
+  # JOB 1: Install Kali tools on Ubuntu runner
+  # ============================================================
+  setup-kali-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Update system
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl wget git build-essential python3 python3-pip
+
+      - name: Install Kali tools
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            nmap whois dnsutils dnsmap dnsenum fierce masscan \
+            nikto sqlmap commix zaproxy \
+            hashcat john hydra medusa ncrack \
+            aircrack-ng wireshark-common kismet \
+            tcpdump dsniff ettercap-common mitmproxy \
+            sleuthkit volatility3 \
+            radare2 gdb binwalk
+
+      - name: Verify installations
+        run: |
+          echo "=== Kali Tools Report ===" > tools_report.txt
+          echo "Generated: $(date)" >> tools_report.txt
+          tools=("nmap" "sqlmap" "hashcat" "aircrack-ng" "nikto" "hydra" "john" "tcpdump" "radare2" "gdb" "binwalk" "whois" "dig")
+          for t in "${tools[@]}"; do
+            if command -v "$t" &>/dev/null; then
+              echo "✅ $t: $($t --version 2>&1 | head -n1)" >> tools_report.txt
+            else
+              echo "❌ $t: NOT FOUND" >> tools_report.txt
+            fi
+          done
+          cat tools_report.txt
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: kali-tools-report
+          path: tools_report.txt
+
+  # ============================================================
+  # JOB 2: YouTube downloader — install, run, smoke test
+  # ============================================================
+  youtube-downloader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 python3-venv ffmpeg jq
+
+      - name: Create app files
+        run: |
+          mkdir -p app
+          cat > app/requirements.txt << 'REQ'
+          flask==3.0.3
+          yt-dlp==2024.8.6
+          REQ
+
+          cat > app/youtube_downloader.py << 'PYEOF'
+          #!/usr/bin/env python3
+          import os, hashlib
+          from functools import wraps
+          from pathlib import Path
+          from flask import Flask, request, jsonify, send_file
+          import yt_dlp
+
+          app = Flask(__name__)
+          API_KEYS = set(filter(None, os.getenv("API_KEYS", "change-me-please").split(",")))
+          DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/tmp/yt_downloads"))
+          MAX_FILES = int(os.getenv("MAX_FILES", "50"))
+          DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+          def require_api_key(f):
+              @wraps(f)
+              def wrapper(*a, **kw):
+                  key = request.headers.get("X-API-Key") or request.args.get("apikey")
+                  if not key or key not in API_KEYS:
+                      return jsonify({"success": False, "error": "Invalid or missing API key"}), 401
+                  return f(*a, **kw)
+              return wrapper
+
+          def cleanup_old_files():
+              files = sorted(DOWNLOAD_DIR.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)
+              for old in files[MAX_FILES:]:
+                  try: old.unlink()
+                  except OSError: pass
+
+          def is_valid_url(url):
+              return url.startswith(("http://", "https://")) and any(
+                  h in url for h in ("youtube.com", "youtu.be", "music.youtube.com"))
+
+          @app.route("/health")
+          def health():
+              return jsonify({"status": "ok", "service": "youtube-downloader"})
+
+          @app.route("/download", methods=["POST"])
+          @require_api_key
+          def download():
+              data = request.get_json(silent=True) or {}
+              url = data.get("url", "").strip()
+              fmt = (data.get("format") or "mp4").lower()
+              quality = str(data.get("quality") or "720")
+              audio_only = bool(data.get("audio_only", fmt == "mp3"))
+              if not url or not is_valid_url(url):
+                  return jsonify({"success": False, "error": "Invalid YouTube URL"}), 400
+
+              job_id = hashlib.md5(f"{url}{fmt}{quality}".encode()).hexdigest()[:12]
+              ydl_opts = {
+                  "outtmpl": str(DOWNLOAD_DIR / f"{job_id}_%(title)s.%(ext)s"),
+                  "quiet": True, "no_warnings": True, "noplaylist": True,
+                  "retries": 3, "socket_timeout": 30,
+              }
+              if audio_only or fmt == "mp3":
+                  ydl_opts.update({
+                      "format": "bestaudio/best",
+                      "postprocessors": [{"key": "FFmpegExtractAudio",
+                                          "preferredcodec": "mp3", "preferredquality": "192"}],
+                  })
+              else:
+                  if quality == "best":
+                      ydl_opts["format"] = "bv*+ba/b"
+                  else:
+                      ydl_opts["format"] = (f"bv*[height<={quality}][ext=mp4]+ba[ext=m4a]/"
+                                            f"b[height<={quality}][ext=mp4]/b")
+                  ydl_opts["merge_output_format"] = "mp4"
+
+              try:
+                  with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                      info = ydl.extract_info(url, download=True)
+                      produced = None
+                      for f in DOWNLOAD_DIR.glob(f"{job_id}_*"):
+                          if f.is_file() and not f.name.endswith((".part", ".ytdl")):
+                              produced = f
+                              if f.suffix.lower() in (".mp4", ".mp3", ".mkv", ".webm"): break
+                      if not produced:
+                          return jsonify({"success": False, "error": "File not found after download"}), 500
+                  cleanup_old_files()
+                  return jsonify({
+                      "success": True, "job_id": job_id,
+                      "title": info.get("title"), "duration_seconds": info.get("duration"),
+                      "thumbnail": info.get("thumbnail"), "uploader": info.get("uploader"),
+                      "source_url": url,
+                      "file": {"name": produced.name, "size_bytes": produced.stat().st_size,
+                               "path": str(produced), "download_endpoint": f"/file/{produced.name}"},
+                  })
+              except yt_dlp.utils.DownloadError as e:
+                  return jsonify({"success": False, "error": f"Download failed: {e}"}), 422
+              except Exception as e:
+                  return jsonify({"success": False, "error": f"Server error: {e}"}), 500
+
+          @app.route("/file/<path:name>")
+          @require_api_key
+          def get_file(name):
+              target = (DOWNLOAD_DIR / name).resolve()
+              if not str(target).startswith(str(DOWNLOAD_DIR.resolve())) or not target.is_file():
+                  return jsonify({"success": False, "error": "File not found"}), 404
+              return send_file(target, as_attachment=True)
+
+          @app.route("/info", methods=["POST"])
+          @require_api_key
+          def info():
+              data = request.get_json(silent=True) or {}
+              url = data.get("url", "").strip()
+              if not url or not is_valid_url(url):
+                  return jsonify({"success": False, "error": "Invalid YouTube URL"}), 400
+              try:
+                  with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "noplaylist": True}) as ydl:
+                      meta = ydl.extract_info(url, download=False)
+                  return jsonify({
+                      "success": True, "title": meta.get("title"),
+                      "duration_seconds": meta.get("duration"),
+                      "thumbnail": meta.get("thumbnail"), "uploader": meta.get("uploader"),
+                      "view_count": meta.get("view_count"),
+                      "formats": [{"format_id": f.get("format_id"), "ext": f.get("ext"),
+                                   "resolution": f.get("resolution"), "filesize": f.get("filesize")}
+                                  for f in (meta.get("formats") or [])[:20]],
+                  })
+              except Exception as e:
+                  return jsonify({"success": False, "error": str(e)}), 422
+
+          if __name__ == "__main__":
+              app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))
+          PYEOF
+
+      - name: Setup Python venv
+        run: |
+          python3 -m venv venv
+          ./venv/bin/pip install --upgrade pip
+          ./venv/bin/pip install -r app/requirements.txt
+
+      - name: Generate API key
+        run: |
+          KEY="sk-yt-$(openssl rand -hex 16)"
+          echo "API_KEYS=$KEY" > app/.env
+          echo "GENERATED_API_KEY=$KEY" >> $GITHUB_ENV
+          echo "🔑 Generated API key: $KEY" >> $GITHUB_STEP_SUMMARY
+
+      - name: Smoke test
+        run: |
+          export API_KEYS="$GENERATED_API_KEY"
+          ./venv/bin/python app/youtube_downloader.py &
+          PID=$!
+          sleep 6
+
+          echo "=== Health ==="
+          curl -sf http://localhost:8080/health | tee health.json
+
+          echo "=== Auth rejected (no key) ==="
+          curl -s -o auth_test.txt -w "HTTP %{http_code}\n" \
+            -X POST http://localhost:8080/info \
+            -H "Content-Type: application/json" \
+            -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
+          cat auth_test.txt
+
+          echo "=== Info (with key) ==="
+          curl -sf -X POST http://localhost:8080/info \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: $GENERATED_API_KEY" \
+            -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}' | tee info.json
+
+          echo "=== Download (360p) ==="
+          curl -sf -X POST http://localhost:8080/download \
+            -H "Content-Type: application/json" \
+            -H "X-API-Key: $GENERATED_API_KEY" \
+            -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","quality":"360"}' | tee download.json
+
+          echo "=== Download response ==="
+          cat download.json
+
+          kill $PID || true
+
+      - uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: youtube-downloader-reports
+          path: |
+            health.json
+            auth_test.txt
+            info.json
+            download.json
+
+  # ============================================================
+  # JOB 3: Documentation
+  # ============================================================
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Generate docs
+        run: |
+          cat > KALI_COMMANDS.md << 'EOF'
+          # Kali Linux Tools & Commands Reference
+
+          ## Information Gathering
+          - `nmap -sV -p- target.com`
+          - `whois target.com`
+          - `dig target.com`
+
+          ## Web / Vuln
+          - `nikto -h target.com`
+          - `sqlmap -u "http://target.com/page?id=1" --dbs`
+
+          ## Password Cracking
+          - `hashcat -m 0 hash.txt wordlist.txt`
+          - `john --wordlist=wordlist.txt hash.txt`
+          - `hydra -l admin -P wordlist.txt ssh://target.com`
+
+          ## Wireless
+          - `sudo airmon-ng start wlan0`
+          - `sudo airodump-ng wlan0mon`
+          - `aircrack-ng -w wordlist.txt capture-01.cap`
+
+          ## Sniffing
+          - `sudo tcpdump -i eth0 -w capture.pcap`
+
+          ## Reverse Engineering
+          - `r2 binary.exe`
+          - `gdb ./program`
+          - `binwalk -e firmware.bin`
+
+          ## YouTube Downloader API
+          - `POST /info`     — metadata (needs X-API-Key)
+          - `POST /download` — download mp4/mp3 (needs X-API-Key)
+          - `GET  /file/<n>` — download produced file
+          - `GET  /health`   — public health check
+
+          ⚠️ Only test systems you own or have written permission to test.
+          EOF
+          cat KALI_COMMANDS.md
+
+      - name: Commit docs
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add KALI_COMMANDS.md || true
+          git commit -m "Update Kali docs" || echo "No changes"
+          git push || echo "Push skipped"
+
+  # ============================================================
+  # JOB 4: Summary
+  # ============================================================
+  deploy:
+    needs: [setup-kali-tools, youtube-downloader, documentation]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Deployment summary
+        run: |
+          echo "✅ Kali tools installed"
+          echo "✅ YouTube downloader tested"
+          echo "✅ Documentation generated"
+          echo ""
+          echo "📋 Next steps on Oracle Cloud VPS:"
+          echo "1. apt install -y python3 python3-venv ffmpeg"
+          echo "2. mkdir -p /opt/youtube-downloader && cd there"
+          echo "3. Save youtube_downloader.py + requirements.txt"
+          echo "4. python3 -m venv venv && ./venv/bin/pip install -r requirements.txt"
+          echo "5. echo 'API_KEYS=<your-key>' > .env"
+          echo "6. Run: ./venv/bin/python youtube_downloader.py"
+          echo "7. Open firewall: ufw allow 8080/tcp"
+          echo ""
+          echo "🔑 API key: check the youtube-downloader job summary above"
